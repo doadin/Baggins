@@ -514,4 +514,6 @@ globals = {
     "CharacterReagentBag0Slot",
     "ContainerFrameCombinedBags",
     "BackpackTokenFrame",
+    "GetMouseFocus",
+    "Constants",
 }
