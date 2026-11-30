@@ -21,7 +21,9 @@ local band =
       bit.band
 local BANK_CONTAINER = BANK_CONTAINER
 local NUM_BAG_SLOTS = NUM_TOTAL_EQUIPPED_BAG_SLOTS or NUM_BAG_SLOTS
-local NUM_BANKBAGSLOTS = NUM_BANKBAGSLOTS or 7
+
+local InventoryConstants = Constants and Constants.InventoryConstants
+local NUM_BANKBAGSLOTS = (InventoryConstants and (InventoryConstants.NumCharacterBankSlots or InventoryConstants.NumBankBagSlots)) or _G.NUM_BANKBAGSLOTS
 
 local LibStub = LibStub
 local L = LibStub("AceLocale-3.0"):GetLocale("Baggins")
@@ -278,7 +280,7 @@ local function BagginsItemButton_Split(bag,slot,amount)
     if itemFamily~=0 then
         for _,destbag in ipairs(charBags) do
             local free,bagFamily = LBU:GetContainerNumFreeSlots(destbag)
-            if bag == 5 then
+            if destbag == 5 then
                 bagFamily = 2048
             end
             if free>0 and band(bagFamily,itemFamily)~=0 then
@@ -295,9 +297,10 @@ local function BagginsItemButton_Split(bag,slot,amount)
     -- Mkay, shove it in any bag with free slots
     for _,destbag in ipairs(charBags) do
         local free,bagFamily = GetContainerNumFreeSlots(destbag)
-        if bag == 5 then
+        if destbag == 5 then
             bagFamily = 2048
         end
+        print("SPLIT:", destbag, free, bagFamily)
         if free>0 and bagFamily==0 then
             for destslot=1, GetContainerNumSlots(destbag) do
                 if not GetContainerItemLink(destbag, destslot) then
@@ -332,7 +335,7 @@ Baggins:RegisterSignal("Baggins_ItemButtonMenu",
         if not link then return; end
         local _, itemCount = GetContainerItemInfo(bag, slot);
         local itemstring = link:match("(item:[-%d:]+)");
-
+        print("aaaa")
         if level==1 then
             local b;
 
