@@ -175,7 +175,6 @@ local KEYRING_CONTAINER =
 -- local ACCOUNT_BANK_CONTAINER =Baggins:IsForeverWow() and BagIndex.Accountbanktab or nil
 
 local InventoryConstants = Constants and Constants.InventoryConstants
-local NUM_BAG_SLOTS = _G.NUM_BAG_SLOTS or _G.NUM_TOTAL_EQUIPPED_BAG_SLOTS or 4
 local NUM_BANKBAGSLOTS = (InventoryConstants and (InventoryConstants.NumCharacterBankSlots or InventoryConstants.NumBankBagSlots)) or _G.NUM_BANKBAGSLOTS
 
 -- Compatible with old API and new
