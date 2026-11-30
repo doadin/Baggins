@@ -300,7 +300,6 @@ local function BagginsItemButton_Split(bag,slot,amount)
         if destbag == 5 then
             bagFamily = 2048
         end
-        print("SPLIT:", destbag, free, bagFamily)
         if free>0 and bagFamily==0 then
             for destslot=1, GetContainerNumSlots(destbag) do
                 if not GetContainerItemLink(destbag, destslot) then
@@ -335,7 +334,6 @@ Baggins:RegisterSignal("Baggins_ItemButtonMenu",
         if not link then return; end
         local _, itemCount = GetContainerItemInfo(bag, slot);
         local itemstring = link:match("(item:[-%d:]+)");
-        print("aaaa")
         if level==1 then
             local b;
 
