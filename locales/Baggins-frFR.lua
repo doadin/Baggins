@@ -162,7 +162,9 @@ L["Bank Bag 4"] = "Sac de banque n\194\1764"
 L["Bank Bag 5"] = "Sac de banque n\194\1765"
 L["Bank Bag 6"] = "Sac de banque n\194\1766"
 L["Bank Bag 7"] = "Sac de banque n\194\1767"
-L["Reagent Bank"] = true
+L["Bank Bag 8"] = "Sac de banque n\194\1768"
+L["Reagent Bank"] = "Banque de réactifs"
+L["Reagent Bag"] = "Sac de réactifs"
 L["KeyRing"] = "Trouseau de cl\195\169s"
 
         --qualoty names
