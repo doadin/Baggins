@@ -94,7 +94,9 @@ L["Bank Bag 4"] = true
 L["Bank Bag 5"] = true
 L["Bank Bag 6"] = true
 L["Bank Bag 7"] = true
+L["Bank Bag 8"] = true
 L["Reagent Bank"] = true
+L["Reagent Bag"] = true
 L["KeyRing"] = true
 
         --quality names

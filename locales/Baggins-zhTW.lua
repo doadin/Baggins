@@ -151,7 +151,9 @@ L["Bank Bag 4"] = "銀行4號背包"
 L["Bank Bag 5"] = "銀行5號背包"
 L["Bank Bag 6"] = "銀行6號背包"
 L["Bank Bag 7"] = "銀行7號背包"
+L["Bank Bag 8"] = "銀行8號背包"
 L["Reagent Bank"] = "材料銀行"
+L["Reagent Bag"] = "材料背包"
 L["KeyRing"] = "鑰匙圈"
 
         --qualoty names

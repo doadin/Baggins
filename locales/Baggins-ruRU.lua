@@ -151,7 +151,9 @@ L["Bank Bag 4"] = "Сумка Банка4"
 L["Bank Bag 5"] = "Сумка Банка5"
 L["Bank Bag 6"] = "Сумка Банка6"
 L["Bank Bag 7"] = "Сумка Банка7"
-L["Reagent Bank"] = true
+L["Bank Bag 7"] = "Сумка Банка8"
+L["Reagent Bank"] = "Банк реагентов"
+L["Reagent Bag"] = "Сумка для реагентов"
 L["KeyRing"] = "Ключница"
 
         --qualoty names
