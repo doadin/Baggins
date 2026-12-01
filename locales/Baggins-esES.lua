@@ -151,7 +151,9 @@ L["Bank Bag 4"] = "Bolsa de banco4"
 L["Bank Bag 5"] = "Bolsa de banco5"
 L["Bank Bag 6"] = "Bolsa de banco6"
 L["Bank Bag 7"] = "Bolsa de banco7"
-L["Reagent Bank"] = true
+L["Bank Bag 8"] = "Bolsa de banco8"
+L["Reagent Bank"] = "Banco de reactivos"
+L["Reagent Bag"] = "Bolsa de reactivos"
 L["KeyRing"] = "Llavero"
 
         --qualoty names
