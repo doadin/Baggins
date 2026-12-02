@@ -13,11 +13,19 @@ local AddOn = LibStub("AceAddon-3.0"):GetAddon("Baggins")
 local GetContainerItemLink = C_Container and C_Container.GetContainerItemLink or GetContainerItemLink
 local BACKPACK_CONTAINER = BACKPACK_CONTAINER
 local BANK_CONTAINER = BANK_CONTAINER or 2
-local NUM_BAG_SLOTS = NUM_TOTAL_EQUIPPED_BAG_SLOTS or NUM_BAG_SLOTS
-local NUM_BANKBAGSLOTS = NUM_BANKBAGSLOTS or 7
+local NUM_BAG_SLOTS = AddOn:IsForeverWow()
+    and _G.NUM_BAG_SLOTS
+    or (_G.NUM_TOTAL_EQUIPPED_BAG_SLOTS or _G.NUM_BAG_SLOTS)
+local InventoryConstants = Constants and Constants.InventoryConstants
+local NUM_BANKBAGSLOTS = (InventoryConstants and (InventoryConstants.NumCharacterBankSlots or InventoryConstants.NumBankBagSlots)) or _G.NUM_BANKBAGSLOTS
+
+if AddOn:IsForeverWow() then
+    BANK_CONTAINER = Enum.BagIndex.CharacterBankTab_1
+end
+
 local KEYRING_CONTAINER = KEYRING_CONTAINER
 local REAGENTBANK_CONTAINER = REAGENTBANK_CONTAINER or -3
-local REAGENT_CONTAINER = AddOn:IsRetailWow() and Enum.BagIndex.ReagentBag or math.huge
+local REAGENT_CONTAINER = (AddOn:IsRetailWow() or AddOn:IsForeverWow()) and Enum.BagIndex.ReagentBag or math.huge
 
 -- Libs
 local LibStub = LibStub
@@ -34,16 +42,21 @@ local function BuildBagNames()
     BagNames[BACKPACK_CONTAINER] = L["Backpack"]
     BagNames[BANK_CONTAINER] = L["Bank Frame"]
 
-    for i = 1, NUM_BAG_SLOTS + NUM_BANKBAGSLOTS do
+    -- Equiped bags
+    for i = 1, NUM_BAG_SLOTS do
+        BagNames[i] = L[ "Bag " .. i ]
+    end
 
-        local name
-        if i <= NUM_BAG_SLOTS then
-           name = L[ "Bag " .. i ]
-        else
-           name = L[ "Bank Bag " .. i - NUM_BAG_SLOTS ]
-        end
-        BagNames[i] = name
-
+    -- Bank bags
+    local startIndex = NUM_BAG_SLOTS
+    local endIndex = NUM_BAG_SLOTS + NUM_BANKBAGSLOTS
+    if AddOn:IsForeverWow() then
+        BagNames[REAGENT_CONTAINER] = L["Reagent Bag"]
+        startIndex = BANK_CONTAINER
+        endIndex = NUM_BANKBAGSLOTS - 1
+    end
+    for i = 1, endIndex do
+        BagNames[i + startIndex] = L[ "Bank Bag " .. i ]
     end
 
     -- Classic specific bag
@@ -54,7 +67,7 @@ local function BuildBagNames()
     -- Retail specific bag
     if AddOn:IsRetailWow() then
         BagNames[REAGENTBANK_CONTAINER] = L["Reagent Bank"]
-        BagNames[REAGENT_CONTAINER] = "Reagent Bag"
+        BagNames[REAGENT_CONTAINER] = L["Reagent Bag"]
     end
 
 end

@@ -174,9 +174,8 @@ local KEYRING_CONTAINER =
 -- local REAGENT_CONTAINER = BagIndex.ReagentBag or _G.REAGENTBANK_CONTAINER
 -- local ACCOUNT_BANK_CONTAINER =Baggins:IsForeverWow() and BagIndex.Accountbanktab or nil
 
-local NUM_BANKBAGSLOTS = Baggins:IsForeverWow()
-    and 8
-    or (_G.NUM_BANKBAGSLOTS or 7)
+local InventoryConstants = Constants and Constants.InventoryConstants
+local NUM_BANKBAGSLOTS = (InventoryConstants and (InventoryConstants.NumCharacterBankSlots or InventoryConstants.NumBankBagSlots)) or _G.NUM_BANKBAGSLOTS
 
 -- Compatible with old API and new
 local function GetBagginsContainerItemInfo(bag, slot)
@@ -207,31 +206,6 @@ local function GetBagginsContainerItemInfo(bag, slot)
         itemID = itemID,
     }
 end
-
-local function GetBagginsContainerNumFreeSlots(bag)
-    if C_Container and C_Container.GetContainerNumFreeSlots then
-        return C_Container.GetContainerNumFreeSlots(bag)
-    end
-
-    if GetContainerNumFreeSlots then
-        return GetContainerNumFreeSlots(bag)
-    end
-
-    return 0, 0
-end
-
-local function GetBagginsContainerItemID(bag, slot)
-    if C_Container and C_Container.GetContainerItemID then
-        return C_Container.GetContainerItemID(bag, slot)
-    end
-
-    if GetContainerItemID then
-        return GetContainerItemID(bag, slot)
-    end
-
-    return nil
-end
-
 
 local timers = {}
 function Baggins:ScheduleNamedTimer(name, callback, delay, arg)
@@ -1048,7 +1022,21 @@ local function new() return {} end
 local function del(t) wipe(t) end
 --local rdel = del
 
+local function IsEmptyKeyringSlot(slot)
+    local bag, slotid = slot:match("^(-?%d+):(%d+)$")
+    if tonumber(bag) ~= KEYRING_CONTAINER then
+        return false
+    end
+
+    return not GetContainerItemLink(tonumber(bag), tonumber(slotid))
+end
+
 function Baggins:CategoryMatchAdded(category, slot, isbank)
+    -- not include keyring empty slots
+    if IsEmptyKeyringSlot(slot) then
+        return
+    end
+
     local p = self.db.profile
     for bagid, bag in pairs(p.bags) do
         local bagframe = self.bagframes[bagid]
@@ -3497,7 +3485,7 @@ function Baggins:UpdateItemButton(bagframe,button,bag,slot)
         if not itemid then
             local bagtype, itemFamily = Baggins:IsSpecialBag(bag)
             bagtype = bagtype or ""
-            if Baggins:IsRetailWow() then
+            if Baggins:IsRetailWow() or Baggins:IsForeverWow() then
                 --count = bagtype..LBU:CountSlots(LBU:IsBank(bag) and "BANK" or LBU:IsReagentBank(bag) and "REAGENTBANK" or "BAGS", itemFamily)
                 count = 0
                 if bag <=4 and bag >=0 then
@@ -3510,28 +3498,20 @@ function Baggins:UpdateItemButton(bagframe,button,bag,slot)
                     count = LBU:CountSlots(LBU:IsBank(bag) and "BANK" or LBU:IsReagentBank(bag) and "REAGENTBANK" or "BAGS", itemFamily)
                 end
                 count = bagtype..count
-            end
-
-            if not Baggins:IsRetailWow() then
+            else
                 local freeslots
                 if itemFamily == 0 then
                     -- lbu is screwing this up because it doesn't support classic keyring
                     -- So we do it manually
                     freeslots = 0
                     local startslot, endslot
-                    if Baggins:IsForeverWow() then
-                        if LBU:IsBank(bag) then
-                            startslot, endslot = NUM_BAG_SLOTS + 1,NUM_BAG_SLOTS + NUM_BANKBAGSLOTS
-                        else
-                            startslot, endslot = 0, 5
-                        end
-                    elseif LBU:IsBank(bag) then
+                    if LBU:IsBank(bag) then
                         startslot, endslot = NUM_BAG_SLOTS + 1, NUM_BAG_SLOTS + NUM_BANKBAGSLOTS
                     else
                         startslot, endslot = 0, NUM_BAG_SLOTS
                     end
                     for i = startslot, endslot do
-                        local freeCount, bagType = GetBagginsContainerNumFreeSlots(i)
+                        local freeCount, bagType = GetContainerNumFreeSlots(i)
                         if bagType == 0 then
                             freeslots = freeslots + (freeCount or 0)
                         end
@@ -3667,7 +3647,7 @@ function Baggins:UpdateItemButton(bagframe,button,bag,slot)
         --scraptext:SetText("scrap")
         --button:SetFontString(scraptext)
         --local item = Item:CreateFromBagAndSlot(bag, slot)
-        local id = GetBagginsContainerItemID(bag, slot)
+        local id = GetContainerItemID(bag, slot)
         local icon = button:CreateTexture(nil, 'OVERLAY')
         if Scrap:IsJunk(id, bag, slot) then
             icon:SetTexture('Interface/Buttons/UI-GroupLoot-Coin-Up')

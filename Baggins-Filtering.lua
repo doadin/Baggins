@@ -24,7 +24,8 @@ local KEYRING_CONTAINER = BagIndex.Keyring or _G.KEYRING_CONTAINER or -1
 local REAGENT_CONTAINER = Baggins:IsForeverWow() and (BagIndex.ReagentBag or 5) or (Baggins:IsRetailWow() and BagIndex.ReagentBag or math.huge)
 -- local ACCOUNT_BANK_CONTAINER = Baggins:IsForeverWow() and (BagIndex.Accountbanktab or -3) or nil
 local NUM_BAG_SLOTS = _G.NUM_BAG_SLOTS or _G.NUM_TOTAL_EQUIPPED_BAG_SLOTS or 4
-local NUM_BANKBAGSLOTS = Baggins:IsForeverWow() and 8 or (_G.NUM_BANKBAGSLOTS or 7)
+local InventoryConstants = Constants and Constants.InventoryConstants
+local NUM_BANKBAGSLOTS = (InventoryConstants and (InventoryConstants.NumCharacterBankSlots or InventoryConstants.NumBankBagSlots)) or _G.NUM_BANKBAGSLOTS
 local GetContainerItemInfo = C_Container and C_Container.GetContainerItemInfo or GetContainerItemInfo
 local GetContainerNumFreeSlots = C_Container and C_Container.GetContainerNumFreeSlots or GetContainerNumFreeSlots
 -- local GetContainerNumSlots = C_Container and C_Container.GetContainerNumSlots or GetContainerNumSlots
@@ -85,7 +86,7 @@ local function BuildBagTypes()
             BagTypes[i] = 1
         end
 
-        BagTypes[REAGENT_CONTAINER] = 1
+        BagTypes[REAGENT_CONTAINER] = 5
         BagTypes[KEYRING_CONTAINER] = 1
         BagTypes[BANK_CONTAINER] = 2
 

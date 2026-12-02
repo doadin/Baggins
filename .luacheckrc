@@ -518,4 +518,6 @@ globals = {
     "BagginsHonorText",
     "BagginsMerchantFavorIcon",
     "BagginsMerchantFavorText",
+    "GetMouseFocus",
+    "Constants",
 }
