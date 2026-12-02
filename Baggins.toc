@@ -86,35 +86,14 @@ Baggins-ItemOps.lua
 Baggins-Search.lua
 
 # Filters
-#@retail@
-src\filters\Anima.lua
-#@end-retail@
-#@version-forever@
-src\filters\Anima.lua
-#@end-version-forever@
+src\filters\Anima.lua [AllowLoadGameType standard, forever]
 src\filters\Bag.lua
 src\filters\Category.lua
-#@retail@
-src\filters\Conduit.lua
-#@end-retail@
-#@version-forever@
-src\filters\Conduit.lua
-#@end-version-forever@
+src\filters\Conduit.lua [AllowLoadGameType standard, forever]
 src\filters\ContainerType.lua
 src\filters\Empty.lua
 src\filters\EquipLocation.lua
-#@retail@
-src\filters\EquipmentSet.lua
-#@end-retail@
-#@version-forever@
-src\filters\EquipmentSet.lua
-#@end-version-forever@
-#@version-cata@
-src\filters\EquipmentSet.lua
-#@end-version-cata@
-#@version-mists@
-src\filters\EquipmentSet.lua
-#@end-version-mists@
+src\filters\EquipmentSet.lua [AllowLoadGameType standard, forever, cata, mists]
 src\filters\EquipmentSlot.lua
 src\filters\Expansion.lua
 src\filters\ItemBind.lua
@@ -122,35 +101,15 @@ src\filters\ItemID.lua
 src\filters\ItemLevel.lua
 src\filters\ItemName.lua
 src\filters\ItemType.lua
-#@retail@
-src\filters\Keystone.lua
-src\filters\Lockbox.lua
-#@end-retail@
-#@version-forever@
-src\filters\Lockbox.lua
-#@end-version-forever@
+src\filters\Keystone.lua [AllowLoadGameType standard]
+src\filters\Lockbox.lua [AllowLoadGameType standard, forever]
 src\filters\NewItems.lua
 src\filters\Other.lua
 src\filters\PeriodicTable.lua
-#@retail@
-src\filters\Profession.lua
-#@end-retail@
-#@version-forever@
-src\filters\Profession.lua
-#@end-version-forever@
+src\filters\Profession.lua [AllowLoadGameType standard, forever]
 src\filters\Quality.lua
-#@retail@
-src\filters\Scrap.lua
-#@end-retail@
-#@version-forever@
-src\filters\Scrap.lua
-#@end-version-forever@
+src\filters\Scrap.lua [AllowLoadGameType standard, forever]
 src\filters\ScrapAddon.lua
 src\filters\Teleport.lua
 src\filters\Tooltip.lua
-#@retail@
-src\filters\Toy.lua
-#@end-retail@
-#@version-forever@
-src\filters\Toy.lua
-#@end-version-forever@
+src\filters\Toy.lua [AllowLoadGameType standard, forever]
