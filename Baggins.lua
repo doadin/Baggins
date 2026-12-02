@@ -207,6 +207,105 @@ local function GetBagginsContainerItemInfo(bag, slot)
     }
 end
 
+local debugprofilestop = debugprofilestop
+
+-- Buttons remember what they last drew. Bumping the epoch forces a full redraw
+-- (option/skin/gear changes); otherwise unchanged buttons are skipped on reopen.
+local drawEpoch = 0
+function Baggins:InvalidateButtonCache() --luacheck: ignore 212
+    drawEpoch = drawEpoch + 1
+end
+
+-- Upgrade-arrow checks (Pawn / IsContainerItemAnUpgrade) are by far the most
+-- expensive part of drawing a button. Results are cached per item link and
+-- uncached items are worked through a few ms per frame after the bag is shown.
+local upgradeCache = {}   -- link -> true/false
+local upgradeQueue = {}   -- button -> { bag, slot, link }
+local UPGRADE_BUDGET_MS = 4
+
+local function ComputeIsUpgrade(bag, slot, link)
+    local itemIsUpgrade
+    if PawnIsContainerItemAnUpgrade ~= nil or PawnGetItemData ~= nil then
+        local pawnContainerItem = PawnIsContainerItemAnUpgrade and PawnIsContainerItemAnUpgrade(bag, slot)
+        local pawnItem
+        if pawnContainerItem == nil then
+            local pawnData = PawnGetItemData and PawnGetItemData(link)
+            pawnItem = pawnData and PawnIsItemAnUpgrade(pawnData, true)
+        end
+        itemIsUpgrade = pawnContainerItem or pawnItem
+    else
+        itemIsUpgrade = IsContainerItemAnUpgrade and IsContainerItemAnUpgrade(bag, slot)
+    end
+    return itemIsUpgrade and true or false
+end
+
+local upgradeFrame = CreateFrame("Frame")
+upgradeFrame:Hide()
+upgradeFrame:SetScript("OnUpdate", function(frame)
+    local start = debugprofilestop()
+    for button, job in pairs(upgradeQueue) do
+        upgradeQueue[button] = nil
+        local bag, slot, link = job[1], job[2], job[3]
+        -- the button may have been reused for another slot since it was queued
+        if button:IsVisible() and button:GetID() == slot and button:GetParent():GetID() == bag
+            and GetContainerItemLink(bag, slot) == link then
+            local isUpgrade = upgradeCache[link]
+            if isUpgrade == nil then
+                isUpgrade = ComputeIsUpgrade(bag, slot, link)
+                upgradeCache[link] = isUpgrade
+            end
+            if button.UpgradeIcon then
+                button.UpgradeIcon:SetShown(isUpgrade)
+            end
+        end
+        if debugprofilestop() - start > UPGRADE_BUDGET_MS then
+            return
+        end
+    end
+    frame:Hide()
+end)
+
+-- Making hundreds of item buttons visible in one frame is slow (each runs its
+-- template's show handling). When a bag reopens, unchanged buttons are revealed
+-- in order over the next few frames, a few ms per frame, instead of all at once.
+local revealQueue, revealHead = {}, 1
+local REVEAL_BUDGET_MS = 6
+local revealFrame = CreateFrame("Frame")
+revealFrame:Hide()
+revealFrame:SetScript("OnUpdate", function(frame)
+    local start = debugprofilestop()
+    while revealQueue[revealHead] do
+        local button = revealQueue[revealHead]
+        revealQueue[revealHead] = nil
+        revealHead = revealHead + 1
+        if button.pendingReveal then
+            button.pendingReveal = nil
+            button:Show()
+            if button.hasItem and button:IsVisible() then
+                Baggins:UpdateItemButtonCooldown(button:GetParent():GetID(), button)
+            end
+        end
+        if debugprofilestop() - start > REVEAL_BUDGET_MS then
+            return
+        end
+    end
+    revealHead = 1
+    frame:Hide()
+end)
+
+local function QueueReveal(button)
+    revealQueue[#revealQueue + 1] = button
+    revealFrame:Show()
+end
+
+function Baggins:OnUpgradeContextChanged()
+    wipe(upgradeCache)
+    self:InvalidateButtonCache()
+    if self:IsAnyOpen() then
+        self:UpdateItemButtons()
+    end
+end
+
 local timers = {}
 function Baggins:ScheduleNamedTimer(name, callback, delay, arg)
     local alreadyScheduled = timers[name]
@@ -479,17 +578,19 @@ do
         self.db.char.lastNumItemButtons = usedButtons
         local frame
         if next(buttonPool) then
-            frame = tremove(buttonPool, 1)
+            frame = tremove(buttonPool)
         else
             frame = createItemButton()
         end
-        self:ScheduleTimer("RepopulateButtonPool", 0, Baggins.minSpareItemButtons)
+        -- one refill after the current burst instead of a timer per button
+        self:ScheduleNamedTimer("RepopulateButtonPool", "RepopulateButtonPool", 0, Baggins.minSpareItemButtons)
         return frame
     end
 
     function Baggins:ReleaseItemButton(button) --luacheck: ignore 212
         button.glow:Hide()
         button.newtext:Hide()
+        usedButtons = math.max(usedButtons - 1, 0)
         tinsert(buttonPool, button)
     end
 end
@@ -593,6 +694,11 @@ function Baggins:OnEnable()
     self:RegisterEvent("UNIT_QUEST_LOG_CHANGED", "UpdateItemButtons")
     self:RegisterEvent("PLAYERBANKSLOTS_CHANGED", "OnBankChanged")
     self:RegisterEvent("ITEM_CHANGED", "OnItemChanged")
+    -- upgrade arrows depend on equipped gear, level and spec
+    self:RegisterEvent("PLAYER_EQUIPMENT_CHANGED", "OnUpgradeContextChanged")
+    self:RegisterEvent("PLAYER_LEVEL_UP", "OnUpgradeContextChanged")
+    -- not every client has this event; registering an unknown event errors
+    pcall(self.RegisterEvent, self, "PLAYER_SPECIALIZATION_CHANGED", "OnUpgradeContextChanged")
     --if Baggins:IsRetailWow() then
     --    --self:RegisterEvent("PLAYERREAGENTBANKSLOTS_CHANGED", "OnReagentBankChanged")
     --    --self:RegisterEvent("REAGENTBANK_PURCHASED", "OnReagentBankChanged")
@@ -666,8 +772,8 @@ function Baggins:OnEnable()
 end
 
 function Baggins:Baggins_CategoriesChanged()
-    self:ReallyUpdateBags()
-    self.doInitialBankUpdate = true
+    -- Deferred so several refresh requests in one frame cost one rebuild.
+    self:UpdateBags()
 end
 
 function Baggins:BankFrame_OnEvent(...)
@@ -921,6 +1027,9 @@ function Baggins:OnBankOpened()
     if self.doInitialBankUpdate then
         self.doInitialBankUpdate = false
         Baggins:ForceFullBankUpdate()
+    else
+        -- Cheap: only slots whose contents differ from the cache get re-categorized.
+        Baggins:ForceFullBankUpdate(true)
     end
     self.bankIsOpen = true
     self:OpenAllBags()
@@ -965,9 +1074,11 @@ function Baggins:ScheduleRefresh()
 end
 
 function Baggins:Baggins_RefreshBags()
+    -- section setup may have changed since the last refresh
+    self.sectionOrderDirty = true
     if self.dirtyBags then
         --Baggins:Debug('Updating bags')
-        self:ReallyUpdateBags()
+        self:ReallyUpdateBags(type(self.dirtyBags) == "table" and self.dirtyBags or nil)
     end
     for bagid,bagframe in pairs(self.bagframes) do
         for _,sectionframe in pairs(bagframe.sections) do
@@ -989,8 +1100,14 @@ function Baggins:Baggins_RefreshBags()
     self:FireSignal("Baggins_RefreshBags")
 end
 
-function Baggins:UpdateBags()
-    self.dirtyBags = true
+-- UpdateBags() rebuilds every bag; UpdateBags(bagid) only that bag.
+function Baggins:UpdateBags(bagid)
+    if bagid and self.dirtyBags ~= true then
+        self.dirtyBags = self.dirtyBags or {}
+        self.dirtyBags[bagid] = true
+    else
+        self.dirtyBags = true
+    end
     self:ScheduleRefresh()
 end
 
@@ -1155,6 +1272,16 @@ function Baggins:SlotMoved(category, slot, isbank)
                             itemid = (bagtype or "")
                         end
 
+                        -- Fast path: slot is in exactly one stack and it's the same item.
+                        -- (Forced full updates fire this for every slot.)
+                        local holder, holders = nil, 0
+                        for _, entry in ipairs(layout) do
+                            if type(entry) == "table" and entry.slots[slot] then
+                                holder = entry
+                                holders = holders + 1
+                            end
+                        end
+                        if not (holders == 1 and holder.itemid == itemid) then
                         --remove the slot from any stacks that contain it
                         for k, entry in ipairs(layout) do
                             if type(entry) == "table" then
@@ -1203,6 +1330,7 @@ function Baggins:SlotMoved(category, slot, isbank)
                             tinsert(layout, newentry)
                             secframe.needssorting = true
                         end
+                        end -- fast path
 
                     end
                 end
@@ -1213,6 +1341,8 @@ end
 
 function Baggins:ForceSectionReLayout(bagid)
     local bagframe = self.bagframes[bagid]
+    local bagconf = self.db.profile.bags[bagid]
+    local resort = not (bagconf and bagconf.isBank) and self.db.profile.sortnewfirst
     if bagframe then
         for _, secframe in pairs(bagframe.sections) do
             if secframe then
@@ -1221,7 +1351,9 @@ function Baggins:ForceSectionReLayout(bagid)
                         secframe.slots[k] = nil
                     end
                 end
-                secframe.needssorting = true
+                if resort then
+                    secframe.needssorting = true
+                end
             end
         end
     end
@@ -1312,14 +1444,18 @@ function Baggins:RebuildSectionLayouts()
 end
 
 
-function Baggins:ReallyUpdateBags()
+-- only: optional set of bag ids to rebuild; nil rebuilds all
+function Baggins:ReallyUpdateBags(only)
     local p = self.db.profile
     local isVisible = false
-    if BagginsMoneyFrame then
-        BagginsMoneyFrame:Hide()
-    end
-    if BagginsBankControlFrame then
-        BagginsBankControlFrame:Hide()
+    if not only then
+        self:InvalidateButtonCache()
+        if BagginsMoneyFrame then
+            BagginsMoneyFrame:Hide()
+        end
+        if BagginsBankControlFrame then
+            BagginsBankControlFrame:Hide()
+        end
     end
     for bagid, _ in pairs(p.bags) do
         if self.bagframes[bagid] and self.bagframes[bagid]:IsVisible() then
@@ -1328,22 +1464,46 @@ function Baggins:ReallyUpdateBags()
     end
     if not isVisible then return end
     for bagid, bag in pairs(p.bags) do
-        if ( not bag.isBank ) or self.bankIsOpen then
+        if (not only or only[bagid]) and (( not bag.isBank ) or self.bankIsOpen) then
             if self.bagframes[bagid] then
                 self:SetBagTitle(bagid,bag.name)
                 if self.currentSkin then
                     self.currentSkin:SetBankVisual(self.bagframes[bagid], bag.isBank)
                 end
-                for _, v in pairs(self.bagframes[bagid].sections) do
-                    v.used = nil
-                    v:Hide()
-                    for _, itemframe in pairs(v.items) do
-                        itemframe:Hide()
+                local bagframe = self.bagframes[bagid]
+                if not only then
+                    for _, v in pairs(bagframe.sections) do
+                        v.used = nil
+                        v:Hide()
+                        for _, itemframe in pairs(v.items) do
+                            itemframe:Hide()
+                        end
+                    end
+                else
+                    -- bag was just opened: section/button visibility is handled per section below
+                    for _, v in pairs(bagframe.sections) do
+                        v.wasUsed = v.used
+                        v.used = nil
                     end
                 end
                 for sectionid, section in pairs(bag.sections) do
-                    if (self.bagframes[bagid]:IsVisible() or p.hideemptybags) then
-                        self:UpdateSection(bagid,sectionid,section.name) --,Baggins:FinishSection())
+                    if (bagframe:IsVisible() or p.hideemptybags) then
+                        local sf = bagframe.sections[sectionid]
+                        if only and sf and self:IsSectionCurrent(sf, bag) then
+                            sf.used = true
+                            sf:Show()
+                            self:RefreshSectionLight(bagframe, sf)
+                        else
+                            self:UpdateSection(bagid,sectionid,section.name) --,Baggins:FinishSection())
+                        end
+                    end
+                end
+                if only then
+                    for _, v in pairs(bagframe.sections) do
+                        if not v.used then
+                            v:Hide()
+                        end
+                        v.wasUsed = nil
                     end
                 end
                 self:UpdateBagFrameSize(bagid)
@@ -1353,6 +1513,30 @@ function Baggins:ReallyUpdateBags()
 
     self:UpdateLayout()
     self.dirtyBags = nil
+end
+
+-- A section can be shown as-is on reopen when nothing in it changed since it
+-- was last laid out and no option/skin/gear change invalidated the buttons.
+function Baggins:IsSectionCurrent(sf, bagconf)
+    return sf.wasUsed and sf.layoutEpoch == drawEpoch
+        and not sf.inventoryDirty and not sf.needssorting and not sf.dirty
+        and (bagconf.isBank or not self.db.profile.sortnewfirst)
+end
+
+-- Unchanged section: only refresh what can go stale without an inventory change.
+function Baggins:RefreshSectionLight(bagframe, sf)
+    for _, button in ipairs(sf.items) do
+        if button.countoverride and (button:IsShown() or button.pendingReveal) then
+            -- totals / free-slot counts depend on other bags; few of these, show now
+            self:UpdateItemButton(bagframe, button, button:GetParent():GetID(), button:GetID())
+            button.pendingReveal = nil
+            button:Show()
+        elseif button.pendingReveal then
+            QueueReveal(button)
+        elseif button:IsShown() and button.hasItem then
+            self:UpdateItemButtonCooldown(button:GetParent():GetID(), button)
+        end
+    end
 end
 
 function Baggins:UpdateSection(bagid, secid, title, changedItems)
@@ -1452,12 +1636,11 @@ function Baggins:RunBagUpdates()
     end
 
     if slotschanged then
-        if not self.dirtyBags then
+        if self.dirtyBags ~= true then
             self:UpdateChangedSections(changedItems)
         end
-    else
+    elseif self.dirtyBags ~= true then
         self:UpdateItemButtons()
-        self:ReallyUpdateBags()
     end
 
     if(self:IsAnyBagOpen()) then
@@ -1492,65 +1675,6 @@ function Baggins:UpdateSectionContents(sectionframe, title, changedItems)
     self:LayoutSection(sectionframe, title, nil, changedItems)
 end
 
-
-local function baseComp(a, b)
-    local p = Baggins.db.profile
-    if type(a) == "table" then
-        for k, v in pairs(a.slots) do
-            if v then
-                a = k
-                break
-            end
-        end
-    end
-    if type(b) == "table" then
-        for k, v in pairs(b.slots) do
-            if v then
-                b = k
-                break
-            end
-        end
-    end
-    -- getting a or b as nil here shouldn't happen. but it happens.
-    local baga, slota = strmatch(a or "", "^(-?%d+):(%d+)$")
-    local bagb, slotb = strmatch(b or "", "^(-?%d+):(%d+)$")
-    baga=tonumber(baga)
-    slota=tonumber(slota)
-    bagb=tonumber(bagb)
-    slotb=tonumber(slotb)
-    local linka = baga and slota and GetContainerItemLink(baga, slota)
-    local linkb = bagb and slotb and GetContainerItemLink(bagb, slotb)
-    --if both are empty slots compare based on bag type
-    if not linka and not linkb then
-        local bagtypea = Baggins:IsSpecialBag(baga)
-        local bagtypeb = Baggins:IsSpecialBag(bagb)
-        if not bagtypea then
-            return false
-        end
-        if not bagtypeb then
-            return true
-        end
-        return bagtypea < bagtypeb
-    end
-    if not linka then
-        return false
-    end
-    if not linkb then
-        return true
-    end
-
-    if p.sortnewfirst and baga>=0 and baga<=NUM_BAG_SLOTS then
-        local newa, newb = Baggins:IsNew(linka), Baggins:IsNew(linkb)
-        if newa and not newb then
-            return true
-        end
-        if newb and not newa then
-            return false
-        end
-    end
-
-    return nil,linka,linkb,baga,slota,bagb,slotb
-end
 
 local function getBattlePetInfoFromLink(link)
     --local speciesID, level, quality, maxHealth, power, speed, petid, name = link:match("battlepet:(%d):(%d):([-%d]+):(%d+):(%d+):(%d+):([x%d]+)|h%[([%a%s]+)")
@@ -1590,77 +1714,137 @@ local function getCompInfo(link)
   end
 end
 
-local function NameComp(a, b)
-    local res,linka,linkb,baga,slota,bagb,slotb=baseComp(a,b)
-    if res~=nil then return res end
+-- Sorting does O(n log n) comparisons. Each entry's sort data (link, item
+-- info, count, ...) is gathered once per sort instead of in every comparison.
+local sortInfoCache = {}
 
-    local namea = getCompInfo(linka)
-    local nameb = getCompInfo(linkb)
-
-    if namea ~= nameb then
-        return (namea  or "?") < (nameb or "?")
+local function getSortInfo(entry, sorttype)
+    local info = sortInfoCache[entry]
+    if info then
+        return info
     end
+    info = {}
+    sortInfoCache[entry] = info
 
-    local itemInfoCounta = GetContainerItemInfo(baga, slota)
-    local itemInfoCountb = GetContainerItemInfo(bagb, slotb)
-    local counta = itemInfoCounta and itemInfoCounta.stackCount
-    local countb = itemInfoCountb and itemInfoCountb.stackCount
-
-    return (counta  or 0) > (countb or 0)
-end
-local function QualityComp(a, b)
-    local res,linka,linkb,baga,slota,bagb,slotb=baseComp(a,b)
-    if res~=nil then return res end
-
-    local namea, _, quala = getCompInfo(linka)
-    local nameb, _, qualb = getCompInfo(linkb)
-
-    if quala~=qualb then
-        return (quala  or 0) > (qualb  or 0)
-    end
-
-    if namea ~= nameb then
-        return (namea  or "?") < (nameb or "?")
-    end
-
-    local itemInfoCounta = GetContainerItemInfo(baga, slota)
-    local itemInfoCountb = GetContainerItemInfo(bagb, slotb)
-    local counta = itemInfoCounta and itemInfoCounta.stackCount
-    local countb = itemInfoCountb and itemInfoCountb.stackCount
-
-    return (counta  or 0) > (countb  or 0)
-end
-local function TypeComp(a, b)
-    local res,linka,linkb,baga,slota,bagb,slotb=baseComp(a,b)
-    if res~=nil then return res end
-
-    local namea, _, quala, _, _, typea, _, _, equiploca = getCompInfo(linka)
-    local nameb, _, qualb, _, _, typeb, _, _, equiplocb = getCompInfo(linkb)
-
-    if typea ~= typeb then
-        return (typea or "?") < (typeb or "?")
-    end
-
-    if (equiploca and equiplocs[equiploca]) and (equiplocb and equiplocs[equiplocb]) then
-        if equiplocs[equiploca] ~= equiplocs[equiplocb] then
-            return equiplocs[equiploca] < equiplocs[equiplocb]
+    local key = entry
+    if type(entry) == "table" then
+        key = nil
+        for k, v in pairs(entry.slots) do
+            if v then
+                key = k
+                break
+            end
         end
     end
-
-    if quala~=qualb then
-        return (quala or 0)  > (qualb or 0)
+    -- getting key as nil here shouldn't happen. but it happens.
+    local bag, slot = strmatch(key or "", "^(-?%d+):(%d+)$")
+    bag, slot = tonumber(bag), tonumber(slot)
+    info.bag = bag
+    local link = bag and slot and GetContainerItemLink(bag, slot)
+    info.link = link
+    if not link then
+        info.bagtype = Baggins:IsSpecialBag(bag)
+        return info
     end
 
-    if namea ~= nameb then
-        return (namea or "?")  < (nameb or "?")
+    if Baggins.db.profile.sortnewfirst then
+        info.isnew = Baggins:IsNew(link)
+    end
+    local name, _, quality, _, _, itype, _, _, equiploc = getCompInfo(link)
+    info.name, info.quality, info.itype, info.equiploc = name, quality, itype, equiploc
+    if sorttype == "ilvl" then
+        info.ilvl = Baggins:getCachedIlvl(link)
+    end
+    local itemInfo = GetBagginsContainerItemInfo(bag, slot)
+    info.count = itemInfo and itemInfo.stackCount or 0
+    return info
+end
+
+local function baseComp(ia, ib)
+    --if both are empty slots compare based on bag type
+    if not ia.link and not ib.link then
+        if not ia.bagtype then
+            return false
+        end
+        if not ib.bagtype then
+            return true
+        end
+        return ia.bagtype < ib.bagtype
+    end
+    if not ia.link then
+        return false
+    end
+    if not ib.link then
+        return true
     end
 
-    local itemInfoCounta = GetContainerItemInfo(baga, slota)
-    local itemInfoCountb = GetContainerItemInfo(bagb, slotb)
-    local counta = itemInfoCounta and itemInfoCounta.stackCount
-    local countb = itemInfoCountb and itemInfoCountb.stackCount
+    if Baggins.db.profile.sortnewfirst and ia.bag >= 0 and ia.bag <= NUM_BAG_SLOTS then
+        if ia.isnew and not ib.isnew then
+            return true
+        end
+        if ib.isnew and not ia.isnew then
+            return false
+        end
+    end
+    return nil
+end
 
-    return (counta or 0)  > (countb or 0)
+local function NameComp(ia, ib)
+    local res = baseComp(ia, ib)
+    if res ~= nil then return res end
+
+    if ia.name ~= ib.name then
+        return (ia.name or "?") < (ib.name or "?")
+    end
+    return ia.count > ib.count
+end
+local function QualityComp(ia, ib)
+    local res = baseComp(ia, ib)
+    if res ~= nil then return res end
+
+    if ia.quality ~= ib.quality then
+        return (ia.quality or 0) > (ib.quality or 0)
+    end
+    if ia.name ~= ib.name then
+        return (ia.name or "?") < (ib.name or "?")
+    end
+    return ia.count > ib.count
+end
+local function TypeComp(ia, ib)
+    local res = baseComp(ia, ib)
+    if res ~= nil then return res end
+
+    if ia.itype ~= ib.itype then
+        return (ia.itype or "?") < (ib.itype or "?")
+    end
+    local la, lb = ia.equiploc, ib.equiploc
+    if (la and equiplocs[la]) and (lb and equiplocs[lb]) then
+        if equiplocs[la] ~= equiplocs[lb] then
+            return equiplocs[la] < equiplocs[lb]
+        end
+    end
+    if ia.quality ~= ib.quality then
+        return (ia.quality or 0) > (ib.quality or 0)
+    end
+    if ia.name ~= ib.name then
+        return (ia.name or "?") < (ib.name or "?")
+    end
+    return ia.count > ib.count
+end
+local function IlvlComp(ia, ib)
+    local res = baseComp(ia, ib)
+    if res ~= nil then return res end
+
+    if ia.ilvl ~= ib.ilvl then
+        return (ia.ilvl or 0) > (ib.ilvl or 0)
+    end
+    if ia.quality ~= ib.quality then
+        return (ia.quality or 0) > (ib.quality or 0)
+    end
+    if ia.name ~= ib.name then
+        return (ia.name or "?") < (ib.name or "?")
+    end
+    return ia.count > ib.count
 end
 local function SlotComp(a, b)
     if type(a) == "table" then
@@ -1676,54 +1860,28 @@ local function SlotComp(a, b)
         return baga < bagb
     end
 end
-local function IlvlComp(a, b)
-    local res,linka,linkb,baga,slota,bagb,slotb=baseComp(a,b)
-    if res~=nil then return res end
 
-    local namea, _, quala = getCompInfo(linka)
-    local nameb, _, qualb = getCompInfo(linkb)
-    local ilvla = Baggins:getCachedIlvl(linka)
-    local ilvlb = Baggins:getCachedIlvl(linkb)
-    if ilvla~=ilvlb then
-        return (ilvla or 0) > (ilvlb or 0)
-    end
-
-    if quala~=qualb then
-        return (quala or 0) > (qualb or 0)
-    end
-
-    if namea ~= nameb then
-        return (namea or "?")  < (nameb or "?")
-    end
-
-    local itemInfoCounta = GetContainerItemInfo(baga, slota)
-    local itemInfoCountb = GetContainerItemInfo(bagb, slotb)
-    local counta = itemInfoCounta and itemInfoCounta.stackCount
-    local countb = itemInfoCountb and itemInfoCountb.stackCount
-
-    return (counta  or 0) > (countb or 0)
-end
+local infoComps = {
+    name = NameComp,
+    quality = QualityComp,
+    type = TypeComp,
+    ilvl = IlvlComp,
+}
 
 function Baggins:SortItemList(itemlist, sorttype) --luacheck: ignore 212
-    local func
-    if sorttype == "name" then
-        func = NameComp
-    elseif sorttype == "quality" then
-        func = QualityComp
-    elseif sorttype == "type" then
-        func = TypeComp
-    elseif sorttype == "slot" then
-        func = SlotComp
-    elseif sorttype == "ilvl" then
-        -- The item-level library may inspect tooltips. A comparison sort
-        -- otherwise requests the same item's level many times.
-        func = function(a, b)
-            return IlvlComp(a, b)
-        end
-    else
+    if sorttype == "slot" then
+        tsort(itemlist, SlotComp)
         return
     end
-    tsort(itemlist, func)
+    local comp = infoComps[sorttype]
+    if not comp then
+        return
+    end
+    wipe(sortInfoCache)
+    tsort(itemlist, function(a, b)
+        return comp(getSortInfo(a, sorttype), getSortInfo(b, sorttype))
+    end)
+    wipe(sortInfoCache)
 end
 
 ------------------------
@@ -2024,7 +2182,7 @@ function Baggins:ReallyUpdateBagFrameSize(bagid)
     bagframe.dirty = nil
 end
 
-local sectionSortTab = {}
+local sectionOrderCache = {}
 local function sectionComp(a, b)
     local bags = Baggins.db.profile.bags
 
@@ -2069,51 +2227,42 @@ function Baggins:IsSlotMine(mybagid, mysecid, slot, wasMine)
         end
     end
 
-    --if self.sectionOrderDirty then
-        local i = 1
-
-        local numbags = #p.bags
-
-        if p.hideduplicates == true or p.hideduplicates == "global" then
-            for bagid = 1, numbags do
-                local numsections = #p.bags[bagid].sections
-                local bag = p.bags[bagid] --luacheck: ignore 421
-                if bag then
-                    for secid = 1, numsections do
-                        local section = bag.sections[secid] --luacheck: ignore 421
-                        if not section.allowdupes then
-                            sectionSortTab[i] = bagid*1000 + secid
-                            i = i + 1
-                        end
+    -- The priority-sorted section list only depends on the bag/section setup,
+    -- so build it once instead of re-sorting it for every item.
+    if self.sectionOrderDirty then
+        wipe(sectionOrderCache)
+        self.sectionOrderDirty = nil
+    end
+    local global = p.hideduplicates == true or p.hideduplicates == "global"
+    local cacheKey = global and "global" or mybagid
+    local order = sectionOrderCache[cacheKey]
+    if not order then
+        order = {}
+        local function addBag(bagid)
+            local b = p.bags[bagid]
+            if b then
+                for secid = 1, #b.sections do
+                    if not b.sections[secid].allowdupes then
+                        order[#order + 1] = bagid*1000 + secid
                     end
                 end
+            end
+        end
+        if global then
+            for bagid = 1, #p.bags do
+                addBag(bagid)
             end
         elseif p.hideduplicates == "bag" then
-            local numsections = #p.bags[mybagid].sections
-            local bag = p.bags[mybagid] --luacheck: ignore 421
-            if bag then
-                for secid = 1, numsections do
-                    local section = bag.sections[secid] --luacheck: ignore 421
-                    if not section.allowdupes then
-                        sectionSortTab[i] = mybagid*1000 + secid
-                        i = i + 1
-                    end
-                end
-            end
+            addBag(mybagid)
         end
+        tsort(order, sectionComp)
+        sectionOrderCache[cacheKey] = order
+    end
 
-        while sectionSortTab[i] do
-            sectionSortTab[i] = nil
-            i = i + 1
-        end
-        self.sectionOrderDirty = nil
-    --end
-
-    tsort(sectionSortTab, sectionComp)
-
-    for _, v in ipairs(sectionSortTab) do
+    for _, v in ipairs(order) do
         local bagid, secid = floor(v/1000), mod(v,1000)
-        local section = self.bagframes[bagid].sections[secid] --luacheck: ignore 421
+        local bagframe = self.bagframes[bagid]
+        local section = bagframe and bagframe.sections[secid] --luacheck: ignore 421
         if section and ((not wasMine and section.slots[slot]) or (wasMine and section.slots[slot] == false)) then
             if mybagid == bagid and mysecid == secid then
                 return true
@@ -2156,6 +2305,7 @@ function Baggins:ReallyLayoutSection(sectionframe, cols)
     sectionframe.itemcount = 0
     if sectionconf.hidden then
         for _, itemframe in ipairs(sectionframe.items) do
+            itemframe.pendingReveal = nil
             itemframe:Hide()
         end
         for _, _ in ipairs(sectionframe.layout) do
@@ -2253,8 +2403,32 @@ function Baggins:ReallyLayoutSection(sectionframe, cols)
                 for slot in pairs(v.slots) do --luacheck: ignore 421
                     tinsert(itemframe.slots, slot)
                 end
+                -- Skip a full redraw if this button already shows exactly this content.
+                -- Stacked/empty-count buttons always redraw (their counts depend on other bags).
+                local drawSig
+                if not countoverride then
+                    drawSig = selectedSlot .. "|" .. (self:GetCachedItem(selectedSlot) or "")
+                    if itemid and p.highlightnew and not LBU:IsBank(tonumber(bag), true) then
+                        drawSig = drawSig .. "|" .. (self:IsNew(itemid) or 0)
+                    end
+                    if not reassigned and itemframe.drawEpoch == drawEpoch and itemframe.drawSig == drawSig then
+                        updateButton = false
+                    elseif not reassigned then
+                        updateButton = true
+                    end
+                end
+                itemframe.pendingReveal = nil
                 if updateButton then
                     self:UpdateItemButton(sectionframe:GetParent(),itemframe,tonumber(bag),tonumber(slot))
+                    itemframe.drawSig = drawSig
+                    itemframe.drawEpoch = drawEpoch
+                else
+                    -- cheap refresh of the only state that changes without a slot change
+                    local itemInfo = GetBagginsContainerItemInfo(tonumber(bag), tonumber(slot))
+                    SetItemButtonDesaturated(itemframe, itemInfo and itemInfo.isLocked, 0.5, 0.5, 0.5)
+                    if itemInfo and itemInfo.iconFileID then
+                        self:UpdateItemButtonCooldown(tonumber(bag), itemframe)
+                    end
                 end
 
                 itemframe:Show()
@@ -2274,6 +2448,7 @@ function Baggins:ReallyLayoutSection(sectionframe, cols)
         end
         -- cleaning up unused itembuttons
         for _, unusedframe in ipairs(unusedItems) do
+            unusedframe.pendingReveal = nil
             unusedframe:Hide()
             self:ReleaseItemButton(unusedframe)
         end
@@ -2307,6 +2482,7 @@ function Baggins:ReallyLayoutSection(sectionframe, cols)
 
     sectionframe.dirty = nil
     sectionframe.changedItems = nil
+    sectionframe.layoutEpoch = drawEpoch
 end
 
 ---------------------
@@ -3416,6 +3592,7 @@ end
 -- ItemButton Funcs --
 ----------------------
 function Baggins:UpdateItemButtons()
+    self:InvalidateButtonCache()
     for _, bag in ipairs(self.bagframes) do
         for _, section in ipairs(bag.sections) do
             for _, button in ipairs(section.items) do
@@ -3595,7 +3772,9 @@ function Baggins:UpdateItemButton(bagframe,button,bag,slot)
         bagframe.bagparents[bag] = CreateFrame("Frame",nil,bagframe)
         bagframe.bagparents[bag]:SetID(bag)
     end
-    button:SetParent(bagframe.bagparents[bag])
+    if button:GetParent() ~= bagframe.bagparents[bag] then
+        button:SetParent(bagframe.bagparents[bag])
+    end
     if texture then
         SetItemButtonTexture(button, texture)
     elseif self.currentSkin and self.currentSkin.EmptySlotTexture then
@@ -3674,26 +3853,25 @@ function Baggins:UpdateItemButton(bagframe,button,bag,slot)
 
     button.readable = readable
 
-    if p.EnableItemUpgradeArrow then
+    if p.EnableItemUpgradeArrow and button.UpgradeIcon then
         local itemClassID = itemid and select(12,GetItemInfo(itemid))
-        if itemClassID and (itemClassID == 2 or itemClassID == 4) then
-            local pawnLoaded = IsAddOnLoaded("Pawn")
-            local pawnData
-            local itemIsUpgrade
-            local pawnContainerItem
-            local pawnItem
-            if pawnLoaded then
-                pawnContainerItem = PawnIsContainerItemAnUpgrade and PawnIsContainerItemAnUpgrade(bag, slot)
-                if pawnContainerItem == nil then
-                    pawnData = PawnGetItemData and PawnGetItemData(link)
-                    pawnItem = pawnData and PawnIsItemAnUpgrade(pawnData, true)
-                end
-                itemIsUpgrade = pawnContainerItem and pawnContainerItem or pawnItem and pawnItem
+        if link and itemClassID and (itemClassID == 2 or itemClassID == 4) then
+            local isUpgrade = upgradeCache[link]
+            if isUpgrade ~= nil then
+                button.UpgradeIcon:SetShown(isUpgrade)
+                upgradeQueue[button] = nil
             else
-                itemIsUpgrade = IsContainerItemAnUpgrade and IsContainerItemAnUpgrade(bag, slot)
+                button.UpgradeIcon:Hide()
+                upgradeQueue[button] = { bag, slot, link }
+                upgradeFrame:Show()
             end
-            button.UpgradeIcon:SetShown(itemIsUpgrade and itemIsUpgrade or false)
+        else
+            -- reused buttons must not keep a previous item's arrow
+            button.UpgradeIcon:Hide()
+            upgradeQueue[button] = nil
         end
+    elseif button.UpgradeIcon then
+        button.UpgradeIcon:Hide()
     end
 
     if p.EnableItemLevelText then
@@ -4547,23 +4725,34 @@ function Baggins:OpenBag(bagid,_) --bagid,noupdate
     if not self:IsActive() then
         return
     end
-    if self.doInitialUpdate then
-        Baggins:ForceFullUpdate()
-        -- note: we use self.doInitialUpdate further down, and nil it there
-    end
+    -- note: self.doInitialUpdate is handled further down (one full update is enough)
 
     if p.bags[bagid].isBank and not self.bankIsOpen then
         return
     end
+    if self.bagframes[bagid] and self.bagframes[bagid]:IsShown() and not self.doInitialUpdate then
+        return -- already open, nothing to rebuild
+    end
     self:ForceSectionReLayout(bagid)
     if not self.bagframes[bagid] then
         self:CreateBagFrame(bagid)
+    else
+        -- Hiding buttons of a hidden bag costs nothing; they're revealed again
+        -- gradually (unchanged sections) or by the rebuild (changed sections).
+        for _, section in pairs(self.bagframes[bagid].sections) do
+            for _, itemframe in pairs(section.items) do
+                if itemframe:IsShown() then
+                    itemframe:Hide()
+                    itemframe.pendingReveal = true
+                end
+            end
+        end
     end
     self.bagframes[bagid]:Show()
     --if not noupdate then
 
     self:RunBagUpdates()
-    self:UpdateBags()
+    self:UpdateBags(bagid)
     --end
     self:UpdateLayout()
     self:UpdateTooltip()
@@ -4576,7 +4765,8 @@ function Baggins:OpenBag(bagid,_) --bagid,noupdate
         -- rebuild layouts to fix duplicate stacks
         --self:ScheduleForNextFrame('FixInit')
         --same
-        self:ForceFullUpdate()
+        -- bank bags are rescanned by OnBankOpened, not needed here
+        self:ForceFullUpdate(true)
         self:RebuildSectionLayouts()
         self:UpdateBags()
     end
@@ -4602,7 +4792,6 @@ function Baggins:OpenAllBags()
         end
     end
     self:RunBagUpdates()
-    self:UpdateBags()
     self:UpdateLayout()
     PlaySound(862)
 end

@@ -10,8 +10,6 @@ local AddOn = LibStub("AceAddon-3.0"):GetAddon("Baggins")
 -- LUA Functions
 
 -- WoW API
-local C_TooltipInfoGetBagItem = C_TooltipInfo and C_TooltipInfo.GetBagItem
-local TooltipUtil = TooltipUtil and TooltipUtil
 
 -- Libs
 local LibStub = LibStub
@@ -40,20 +38,23 @@ local function Matches(bag, slot, rule)
         end
     end
     if AddOn:IsRetailWow() or AddOn:IsForeverWow() then
-        local tooltipData = C_TooltipInfoGetBagItem(bag, slot)
-        if not tooltipData then return false end
-        if TooltipUtil and TooltipUtil.SurfaceArgs then
-            TooltipUtil.SurfaceArgs(tooltipData)
-            for _, line in ipairs(tooltipData.lines) do
-                TooltipUtil.SurfaceArgs(line)
+        -- Fast path for the default Quest category's "Quest Item" check: the bind
+        -- type from item info gives the same answer without fetching a tooltip.
+        -- Falls back to the tooltip if the item's data isn't loaded yet.
+        if text == ITEM_BIND_QUEST then
+            local link = C_Container.GetContainerItemLink(bag, slot)
+            if not link then return false end
+            local bindType = select(14, (C_Item and C_Item.GetItemInfo or GetItemInfo)(link))
+            if bindType ~= nil then
+                return bindType == 4 -- quest-bound
             end
         end
-
-        -- The above SurfaceArgs calls are required to assign values to the
-        -- 'type', 'guid', and 'leftText' fields seen below.
-        for i=1,#tooltipData.lines do
-            if (tooltipData.lines[i].leftText and tooltipData.lines[i].leftText:find(text))
-            or (tooltipData.lines[i].rightText and tooltipData.lines[i].rightText:find(text)) then
+        -- cached per slot, shared with other tooltip-based rules
+        local lines = AddOn:GetSlotTooltipLines(bag, slot)
+        if not lines then return false end
+        for i = 1, #lines do
+            if (lines[i].left and lines[i].left:find(text))
+            or (lines[i].right and lines[i].right:find(text)) then
                 return true
             end
         end

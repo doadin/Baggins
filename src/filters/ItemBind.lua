@@ -15,11 +15,6 @@ local GetItemInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
 local DoesItemExist = C_Item and C_Item.DoesItemExist
 local C_ItemIsBound = C_Item and C_Item.IsBound
 local ItemLocation = ItemLocation
-local TooltipUtil = TooltipUtil
-local C_TooltipInfoGetBagItem
-if AddOn:IsRetailWow() then
-    C_TooltipInfoGetBagItem = C_TooltipInfo.GetBagItem
-end
 
 -- Libs
 local LibStub = LibStub
@@ -68,22 +63,15 @@ local function Matches(bag, slot, rule)
         return true
     end
     if AddOn:IsRetailWow() and (status == ITEM_ACCOUNTBOUND or status == ITEM_ACCOUNTBOUND_UNTIL_EQUIP) then
-        local tooltipData = C_TooltipInfoGetBagItem(bag, slot)
-        if not tooltipData then return false end
-        if TooltipUtil and TooltipUtil.SurfaceArgs then
-            TooltipUtil.SurfaceArgs(tooltipData)
-            for _, line in ipairs(tooltipData.lines) do
-                TooltipUtil.SurfaceArgs(line)
-            end
-        end
-
-        -- The above SurfaceArgs calls are required to assign values to the
-        -- 'type', 'guid', and 'leftText' fields seen below.
-        for i=1,#tooltipData.lines do
-            if tooltipData.lines[i].leftText and tooltipData.lines[i].leftText:find("Warbound") then
+        -- cached per slot, shared with other tooltip-based rules
+        local lines = AddOn:GetSlotTooltipLines(bag, slot)
+        if not lines then return false end
+        for i = 1, #lines do
+            local left = lines[i].left
+            if left and left:find("Warbound") then
                 bindType = 8
             end
-            if tooltipData.lines[i].leftText and tooltipData.lines[i].leftText:find("Warbound until equipped") then
+            if left and left:find("Warbound until equipped") then
                 bindType = 9
             end
         end

@@ -44,7 +44,8 @@ local function BuildBagNames()
 
     -- Equiped bags
     for i = 1, NUM_BAG_SLOTS do
-        BagNames[i] = L[ "Bag " .. i ]
+        local key = "Bag " .. i
+        BagNames[i] = rawget(L, key) or key
     end
 
     -- Bank bags
@@ -56,7 +57,10 @@ local function BuildBagNames()
         endIndex = NUM_BANKBAGSLOTS - 1
     end
     for i = 1, endIndex do
-        BagNames[i + startIndex] = L[ "Bank Bag " .. i ]
+        -- the game can have more bank bags than we have translations for;
+        -- fall back to the English name instead of raising a locale error
+        local key = "Bank Bag " .. i
+        BagNames[i + startIndex] = rawget(L, key) or key
     end
 
     -- Classic specific bag

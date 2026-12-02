@@ -306,11 +306,18 @@ function Baggins:IsSpecialBag(bag) --luacheck: ignore 212
     return nil,0
 end
 
+-- Per-slot tooltip cache (see GetSlotTooltipLines below)
+local tooltipCache = {}
+-- Bumped for every bag scan: entries for items whose data hasn't loaded yet are
+-- reused within that scan (all rules on one item share one fetch), then refetched.
+local tooltipScanGen = 0
+
 --------------------
 -- Item Filtering --
 --------------------
 function Baggins:CheckSlotsChanged(bag, forceupdate, changedItems)
     local itemschanged, slotschanged
+    tooltipScanGen = tooltipScanGen + 1
     local numSlots = GetContainerNumSlotsCompat and GetContainerNumSlotsCompat(bag) or 0
 
     for slot = 1, numSlots do
@@ -398,8 +405,18 @@ local function CheckCategory(catid, category, bag, slot, key, isbank, cache, use
             else
                 operation = rule.operation or "OR"
             end
-            rulematch = (RuleTypes[rule.type] and RuleTypes[rule.type].Matches(bag,slot,rule))
-            if operation == "OR" then
+            local ruleType = RuleTypes[rule.type]
+            -- Skip rules that can't change the result (rules combine left to right):
+            -- OR on an already-true result, AND/NOT on an already-false one.
+            local skip = (operation == "OR" and catmatch) or (operation ~= "OR" and not catmatch)
+            if skip then --luacheck: ignore 542
+                -- result can't change
+            else
+                rulematch = (ruleType and ruleType.Matches(bag,slot,rule))
+            end
+            if skip then --luacheck: ignore 542
+                -- skipped: catmatch unchanged
+            elseif operation == "OR" then
                 catmatch = catmatch or rulematch
             elseif operation == "AND" then
                 catmatch = catmatch and rulematch
@@ -480,6 +497,8 @@ function Baggins:OnSlotChanged(bag, slot)
 end
 
 function Baggins:OnRuleChanged()
+    -- bank slots must be re-categorized against the new rules next time the bank opens
+    self.doInitialBankUpdate = true
     self:ForceFullUpdate()
     self:Baggins_CategoriesChanged()
 end
@@ -494,7 +513,55 @@ local function ClearCache(cache)
     end
 end
 
+-- Tooltip text per slot, shared by the filters that read tooltips (Tooltip, Bind).
+-- Fetching and unpacking a tooltip is the most expensive part of categorizing an
+-- item, and an item is usually tested against several tooltip rules.
+-- Entries are reused only while the slot holds the same item in the same bound state.
+
+function Baggins:GetSlotTooltipLines(bag, slot) --luacheck: ignore 212
+    if not (C_TooltipInfo and C_TooltipInfo.GetBagItem) then
+        return nil
+    end
+    local link = C_Container.GetContainerItemLink(bag, slot)
+    if not link then
+        return nil
+    end
+    local info = C_Container.GetContainerItemInfo(bag, slot)
+    local bound = info and info.isBound or false
+    local key = bag .. ":" .. slot
+    local entry = tooltipCache[key]
+    if entry and entry.link == link and entry.bound == bound
+        and (entry.complete or entry.gen == tooltipScanGen) then
+        return entry.lines
+    end
+
+    local tooltipData = C_TooltipInfo.GetBagItem(bag, slot)
+    if not tooltipData then
+        return nil
+    end
+    if TooltipUtil and TooltipUtil.SurfaceArgs then
+        TooltipUtil.SurfaceArgs(tooltipData)
+        for _, line in ipairs(tooltipData.lines) do
+            TooltipUtil.SurfaceArgs(line)
+        end
+    end
+    local lines = {}
+    for i = 1, #tooltipData.lines do
+        local line = tooltipData.lines[i]
+        lines[i] = { left = line.leftText, right = line.rightText }
+    end
+    -- An unloaded item's tooltip may be incomplete: keep it only for this scan.
+    local GetItemInfoFn = C_Item and C_Item.GetItemInfo or GetItemInfo
+    tooltipCache[key] = {
+        link = link, bound = bound, lines = lines,
+        complete = GetItemInfoFn(link) and true or false,
+        gen = tooltipScanGen,
+    }
+    return lines
+end
+
 function Baggins:ClearSortingCaches() --luacheck: ignore 212
+    wipe(tooltipCache)
     ClearCache(bankuseditems)
     ClearCache(bankcategorycache)
     ClearCache(useditems)
@@ -509,27 +576,36 @@ function Baggins:ForceFullRefresh()
     self:ForceFullUpdate()
 end
 
-function Baggins:ForceFullUpdate()
+-- skipBank: leave bank bags alone (used when the bank was just scanned)
+function Baggins:ForceFullUpdate(skipBank)
     --local start = GetTime()
     local maxBagID = Baggins:IsForeverWow() and 14 or 11
-
-    for bagid = 0, maxBagID do
+    local function check(bagid)
+        if skipBank and (BagTypes[bagid] == 2 or BagTypes[bagid] == 4) then
+            return
+        end
         self:CheckSlotsChanged(bagid, true)
     end
-    if not Baggins:IsCataWow() and not Baggins:IsMistWow() then
-        self:CheckSlotsChanged(-2,true)
+
+    for bagid = 0, maxBagID do
+        check(bagid)
     end
-    self:CheckSlotsChanged(-1,true)
+    if not Baggins:IsCataWow() and not Baggins:IsMistWow() then
+        check(-2)
+    end
+    check(-1)
     self:Baggins_CategoriesChanged()
 end
 
-function Baggins:ForceFullBankUpdate()
+-- onlyChanged: only re-categorize slots whose contents differ from the cache
+function Baggins:ForceFullBankUpdate(onlyChanged)
+    local force = not onlyChanged
     for bagid in LBU:IterateBags("BANK") do
-        self:CheckSlotsChanged(bagid, true)
+        self:CheckSlotsChanged(bagid, force)
     end
     if Baggins:IsRetailWow() then
         for bagid in LBU:IterateBags("REAGENTBANK") do
-            self:CheckSlotsChanged(bagid, true)
+            self:CheckSlotsChanged(bagid, force)
         end
     end
 
