@@ -309,8 +309,8 @@ end
 --------------------
 -- Item Filtering --
 --------------------
-function Baggins:CheckSlotsChanged(bag, forceupdate)
-    local itemschanged
+function Baggins:CheckSlotsChanged(bag, forceupdate, changedItems)
+    local itemschanged, slotschanged
     local numSlots = GetContainerNumSlotsCompat and GetContainerNumSlotsCompat(bag) or 0
 
     for slot = 1, numSlots do
@@ -349,15 +349,20 @@ function Baggins:CheckSlotsChanged(bag, forceupdate)
         end
 
         if slotcache[key] ~= iteminfo or forceupdate then
-            local olditemid = (slotcache[key] or ""):match("^(%d+)")
+            local olditemid = tonumber((slotcache[key] or ""):match("^(%d+)"))
             if itemid ~= olditemid then
-            itemschanged = true
+                itemschanged = true
             end
-        slotcache[key] = iteminfo
-        self:OnSlotChanged(bag, slot)
+            slotschanged = true
+            if changedItems then
+                changedItems[olditemid or "empty"] = true
+                changedItems[itemid or "empty"] = true
+            end
+            slotcache[key] = iteminfo
+            self:OnSlotChanged(bag, slot)
         end
     end
-    return itemschanged
+    return itemschanged, slotschanged
 end
 
 local categoriesrun = { [true] = {}, [false] = {}}

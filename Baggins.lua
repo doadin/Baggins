@@ -1046,6 +1046,7 @@ function Baggins:CategoryMatchAdded(category, slot, isbank)
                     if catname == category and ((not bag.isBank) == (not isbank)) then
                         CheckSection(bagframe, sectionid)
                         local secframe = bagframe.sections[sectionid]
+                        secframe.inventoryDirty = true
                         secframe.slots[slot] = ( secframe.slots[slot] or 0 ) + 1
                         local layout = secframe.layout
                         local _, _, itemid, bagtype = GetSlotInfo(slot)
@@ -1106,6 +1107,7 @@ function Baggins:CategoryMatchRemoved(category, slot, isbank)
                     if catname == category and ((not bag.isBank) == (not isbank)) then
                         CheckSection(bagframe, sectionid)
                         local secframe = bagframe.sections[sectionid]
+                        secframe.inventoryDirty = true
                         secframe.slots[slot] = ( secframe.slots[slot] or 1 ) - 1
                         if secframe.slots[slot] == 0 then
                             secframe.slots[slot] = false
@@ -1145,6 +1147,7 @@ function Baggins:SlotMoved(category, slot, isbank)
                     if catname == category and ((not bag.isBank) == (not isbank)) then
                         CheckSection(bagframe, sectionid)
                         local secframe = bagframe.sections[sectionid]
+                        secframe.inventoryDirty = true
                         secframe.needssorting = true
                         local layout = secframe.layout
                         local _, _, itemid, bagtype = GetSlotInfo(slot)
@@ -1352,7 +1355,7 @@ function Baggins:ReallyUpdateBags()
     self.dirtyBags = nil
 end
 
-function Baggins:UpdateSection(bagid, secid,title) --, contents)
+function Baggins:UpdateSection(bagid, secid, title, changedItems)
     local bagframe = self.bagframes[bagid]
     if not bagframe then return end
     for i = 1,secid do
@@ -1365,7 +1368,7 @@ function Baggins:UpdateSection(bagid, secid,title) --, contents)
             end
         end
     end
-    self:UpdateSectionContents(bagframe.sections[secid],title) --,contents)
+    self:UpdateSectionContents(bagframe.sections[secid], title, changedItems)
     self:UpdateBagFrameSize(bagid)
 end
 
@@ -1377,6 +1380,34 @@ local firstbagupdate = true
 
 local bagupdatebucket = {}
 local lastbag,lastbagfree=-1,-1
+
+function Baggins:UpdateChangedSections(changedItems)
+    local p = self.db.profile
+    for bagid, bag in pairs(p.bags) do
+        local bagframe = self.bagframes[bagid]
+        if bagframe and (not bag.isBank or self.bankIsOpen)
+            and (bagframe:IsVisible() or p.hideemptybags) then
+            for sectionid, section in pairs(bag.sections) do
+                local sectionframe = bagframe.sections[sectionid]
+                if sectionframe then
+                    if not sectionframe.inventoryDirty then
+                        for _, entry in ipairs(sectionframe.layout) do
+                            if type(entry) == "table" and
+                                (changedItems[entry.itemid] or (changedItems.empty and type(entry.itemid) == "string")) then
+                                sectionframe.inventoryDirty = true
+                                break
+                            end
+                        end
+                    end
+                    if sectionframe.inventoryDirty then
+                        self:UpdateSection(bagid, sectionid, section.name, changedItems)
+                    end
+                end
+            end
+        end
+    end
+    self:UpdateLayout()
+end
 
 function Baggins:OnBagUpdate(_,bagid)
     --ignore bags -4 ( currency ); -3 is reagent bank
@@ -1398,7 +1429,7 @@ function Baggins:OnBagUpdate(_,bagid)
         lastbagfree=free
         self:UpdateText()
     end
-    self:RunBagUpdates()
+    self:ScheduleForNextFrame("RunBagUpdates")
 end
 
 function Baggins:RunBagUpdates()
@@ -1412,30 +1443,35 @@ function Baggins:RunBagUpdates()
     end
     self:UpdateText()
 
-    local itemschanged
+    local slotschanged
+    local changedItems = {}
     for bag in pairs(bagupdatebucket) do
-        itemschanged = Baggins:CheckSlotsChanged(bag) or itemschanged
+        local _, changed = Baggins:CheckSlotsChanged(bag, false, changedItems)
+        slotschanged = changed or slotschanged
         bagupdatebucket[bag] = nil
     end
 
-    if itemschanged then
-        self:UpdateBags()
+    if slotschanged then
+        if not self.dirtyBags then
+            self:UpdateChangedSections(changedItems)
+        end
     else
         self:UpdateItemButtons()
+        self:ReallyUpdateBags()
     end
 
     if(self:IsAnyBagOpen()) then
         Baggins:FireSignal("Baggins_BagsUpdatedWhileOpen");
     end
-    self:ReallyUpdateBags()
 end
 
 -----------------------------
 -- Update Section Contents --
 -----------------------------
-function Baggins:UpdateSectionContents(sectionframe,title)
+function Baggins:UpdateSectionContents(sectionframe, title, changedItems)
     local p = self.db.profile
 
+    sectionframe.inventoryDirty = nil
     sectionframe.used = true
     if sectionframe.needssorting or self.db.profile.alwaysresort then
         local layout = sectionframe.layout
@@ -1453,7 +1489,7 @@ function Baggins:UpdateSectionContents(sectionframe,title)
     end
     sectionframe:Show()
 
-    self:LayoutSection(sectionframe, title)
+    self:LayoutSection(sectionframe, title, nil, changedItems)
 end
 
 
@@ -2088,7 +2124,15 @@ function Baggins:IsSlotMine(mybagid, mysecid, slot, wasMine)
     end
 end
 
-function Baggins:LayoutSection(sectionframe, title, cols)
+function Baggins:LayoutSection(sectionframe, title, cols, changedItems)
+    if changedItems and (not sectionframe.dirty or sectionframe.changedItems) then
+        sectionframe.changedItems = sectionframe.changedItems or {}
+        for itemid in pairs(changedItems) do
+            sectionframe.changedItems[itemid] = true
+        end
+    else
+        sectionframe.changedItems = nil
+    end
     sectionframe.dirty = true
     sectionframe.set_title = title
     sectionframe.set_columns = cols
@@ -2119,60 +2163,121 @@ function Baggins:ReallyLayoutSection(sectionframe, cols)
         end
     else
         local itemnum = 1
-        local itemframeno = 1
+        local oldItems = sectionframe.items
+        local available = {}
+        local reused = {}
+        local visible = {}
+        local matches = {}
+        local unusedItems = {}
+        local items = {}
+        local changedItems = sectionframe.changedItems
         local BaseTop
         if p.showsectiontitle then
             BaseTop = (sectionframe.title:GetHeight() + 1)
         else
             BaseTop = 0
         end
-        for _, v in pairs(sectionframe.items) do
-            v:Hide()
-        end
-        for _, v in ipairs(sectionframe.layout) do
-            if (type(v) == "string" and self:IsSlotMine(bagid, secid, v, true)) or (type(v) == "table" and self:IsSlotMine(bagid, secid, v.slots)) then
-                if type(v) == "table" then
-                    sectionframe.items[itemframeno] = sectionframe.items[itemframeno] or self:CreateItemButton(sectionframe,itemframeno)
-                    local itemframe = sectionframe.items[itemframeno]
-                    itemframeno = itemframeno + 1
-                    itemframe:SetPoint("TOPLEFT",sectionframe,"TOPLEFT",((itemnum-1)%cols)*39,-(BaseTop+(floor((itemnum-1)/cols)*39)))
-                    local bag, slot, itemid = GetSlotInfo(next(v.slots))
-                    if v.slotcount > 1 or ((p.compressall or p.compressempty) and not itemid) then
-                        itemframe.countoverride = true
-                    else
-                        itemframe.countoverride = nil
-                    end
-                    if not itemframe.slots then
-                        itemframe.slots = {}
-                    else
-                        wipe(itemframe.slots)
-                    end
-                    for slot in pairs(v.slots) do --luacheck: ignore 421
-                        tinsert(itemframe.slots, slot)
-                    end
-                    self:UpdateItemButton(sectionframe:GetParent(),itemframe,tonumber(bag),tonumber(slot))
-
-                    itemframe:Show()
+        for _, button in ipairs(oldItems) do
+            if button.slots then
+                for _, slot in ipairs(button.slots) do
+                    available[slot] = button
                 end
-                sectionframe.itemcount = sectionframe.itemcount + 1
-                if itemnum == 1 then
-                    totalwidth = 39
-                    totalheight = totalheight+39
-                elseif itemnum%cols == 1 then
-                    totalheight = totalheight+39
-                else
-                    if itemnum <= cols then
-                        totalwidth = totalwidth+39
-                    end
-                end
-                itemnum = itemnum + 1
             end
         end
+        -- Reserve buttons for their existing slots before reassigning the rest.
+        for _, v in ipairs(sectionframe.layout) do
+            if (type(v) == "string" and self:IsSlotMine(bagid, secid, v, true)) or (type(v) == "table" and self:IsSlotMine(bagid, secid, v.slots)) then
+                tinsert(visible, v)
+                if type(v) == "table" then
+                    local selectedSlot = next(v.slots)
+                    local itemframe = available[selectedSlot]
+                    if not itemframe or reused[itemframe] then
+                        for itemSlot in pairs(v.slots) do
+                            if available[itemSlot] and not reused[available[itemSlot]] then
+                                itemframe = available[itemSlot]
+                                break
+                            end
+                        end
+                    end
+                    if itemframe and not reused[itemframe] then
+                        reused[itemframe] = true
+                        matches[#visible] = itemframe
+                    end
+                end
+            end
+        end
+        for _, button in ipairs(oldItems) do
+            if not reused[button] then
+                tinsert(unusedItems, button)
+            end
+        end
+        for index, v in ipairs(visible) do
+            if type(v) == "table" then
+                local selectedSlot = next(v.slots)
+                local itemframe = matches[index]
+                local reassigned = not itemframe
+                if not itemframe then
+                    itemframe = tremove(unusedItems) or self:CreateItemButton(sectionframe, #items + 1)
+                end
+                tinsert(items, itemframe)
+                itemframe:SetPoint("TOPLEFT",sectionframe,"TOPLEFT",((itemnum-1)%cols)*39,-(BaseTop+(floor((itemnum-1)/cols)*39)))
+                local bag, slot, itemid = GetSlotInfo(selectedSlot)
+                local countoverride = v.slotcount > 1 or ((p.compressall or p.compressempty) and not itemid)
+                local updateButton = reassigned or not changedItems or changedItems[v.itemid]
+                    or (changedItems.empty and not itemid)
+                    or itemframe:GetParent():GetID() ~= tonumber(bag)
+                    or itemframe:GetID() ~= tonumber(slot)
+                    or (not not itemframe.countoverride) ~= (not not countoverride)
+                if not updateButton and itemframe.slots then
+                    if #itemframe.slots ~= v.slotcount then
+                        updateButton = true
+                    else
+                        for _, itemSlot in ipairs(itemframe.slots) do
+                            if not v.slots[itemSlot] then
+                                updateButton = true
+                                break
+                            end
+                        end
+                    end
+                end
+                if countoverride then
+                    itemframe.countoverride = true
+                else
+                    itemframe.countoverride = nil
+                end
+                if not itemframe.slots then
+                    itemframe.slots = {}
+                else
+                    wipe(itemframe.slots)
+                end
+                for slot in pairs(v.slots) do --luacheck: ignore 421
+                    tinsert(itemframe.slots, slot)
+                end
+                if updateButton then
+                    self:UpdateItemButton(sectionframe:GetParent(),itemframe,tonumber(bag),tonumber(slot))
+                end
+
+                itemframe:Show()
+            end
+            sectionframe.itemcount = sectionframe.itemcount + 1
+            if itemnum == 1 then
+                totalwidth = 39
+                totalheight = totalheight+39
+            elseif itemnum%cols == 1 then
+                totalheight = totalheight+39
+            else
+                if itemnum <= cols then
+                    totalwidth = totalwidth+39
+                end
+            end
+            itemnum = itemnum + 1
+        end
         -- cleaning up unused itembuttons
-        for _ = itemframeno,#sectionframe.items do
-            local unusedframe = tremove(sectionframe.items, itemframeno)
+        for _, unusedframe in ipairs(unusedItems) do
+            unusedframe:Hide()
             self:ReleaseItemButton(unusedframe)
         end
+        sectionframe.items = items
     end
 
     if p.showsectiontitle then
@@ -2201,6 +2306,7 @@ function Baggins:ReallyLayoutSection(sectionframe, cols)
     end
 
     sectionframe.dirty = nil
+    sectionframe.changedItems = nil
 end
 
 ---------------------
@@ -3321,14 +3427,31 @@ function Baggins:UpdateItemButtons()
     end
 end
 
-function Baggins:UpdateItemButtonLocks()
+function Baggins:UpdateItemButtonLocks(_, bagID, slotID)
     for _, bag in ipairs(self.bagframes) do
         for _, section in ipairs(bag.sections) do
             for _, button in ipairs(section.items) do
                 if button:IsVisible() then
-                    local itemInfo = GetContainerItemInfo(button:GetParent():GetID(), button:GetID())
-                    local locked = itemInfo and itemInfo.isLocked
-                    SetItemButtonDesaturated(button, locked, 0.5, 0.5, 0.5)
+                    local buttonBagID = button:GetParent():GetID()
+                    local buttonSlotID = button:GetID()
+                    local affected = bagID == nil or slotID == nil
+                    if not affected then
+                        affected = buttonBagID == bagID and buttonSlotID == slotID
+                        if not affected and button.slots then
+                            local changedSlot = bagID .. ":" .. slotID
+                            for _, itemSlot in ipairs(button.slots) do
+                                if itemSlot == changedSlot then
+                                    affected = true
+                                    break
+                                end
+                            end
+                        end
+                    end
+                    if affected then
+                        local itemInfo = GetContainerItemInfo(buttonBagID, buttonSlotID)
+                        local locked = itemInfo and itemInfo.isLocked
+                        SetItemButtonDesaturated(button, locked, 0.5, 0.5, 0.5)
+                    end
                 end
             end
         end
@@ -3574,17 +3697,18 @@ function Baggins:UpdateItemButton(bagframe,button,bag,slot)
     end
 
     if p.EnableItemLevelText then
-        local ilvltext = button:CreateFontString("Bagginsilvltext", "OVERLAY", "GameFontNormal")
+        button.bagginsItemLevelText = button.bagginsItemLevelText or button:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        local ilvltext = button.bagginsItemLevelText
         if link then
             --itemName, itemLink, itemQuality, itemLevel, itemMinLevel, itemType, itemSubType, itemStackCount,itemEquipLoc, itemTexture, sellPrice, classID, subclassID, bindType, expacID, setID, isCraftingReagent
             local _, _, _, _, _, _, _, _, _, _, _, classID = GetItemInfo(link)
-            local item = Item:CreateFromBagAndSlot(bag, slot) --luacheck: ignore 113
-            local level = item and item:GetCurrentItemLevel() or 0
-            --if level and itemType == "Armor" or itemType == "Weapon" then
-            if level and classID == Enum.ItemClass.Armor or classID == Enum.ItemClass.Weapon then
+            if classID == Enum.ItemClass.Armor or classID == Enum.ItemClass.Weapon then
+                local item = Item:CreateFromBagAndSlot(bag, slot) --luacheck: ignore 113
+                local level = item and item:GetCurrentItemLevel() or 0
                 --text:SetText(itemLevel)
                 --text:Show()
                 --ilvltext:SetFont(p.Font, 10)
+                ilvltext:ClearAllPoints()
                 ilvltext:SetPoint(p.ItemLevelAncor,button,p.ItemLevelAncor,0,0)
                 if p.ItemLevelQualityColor and quality then
                     local r, g, b = GetItemQualityColor(quality)
@@ -3606,6 +3730,8 @@ function Baggins:UpdateItemButton(bagframe,button,bag,slot)
             ilvltext:SetText("")
             button:SetFontString(ilvltext)
         end
+    elseif button.bagginsItemLevelText then
+        button.bagginsItemLevelText:Hide()
     end
 
     if Baggins:IsRetailWow() and not p.EnableItemReagentQuality then
@@ -3622,11 +3748,13 @@ function Baggins:UpdateItemButton(bagframe,button,bag,slot)
     end
 
     if Baggins:IsRetailWow() and link and p.EnablePetLevel then
-        local petLeveltext = button:CreateFontString("BagginspetLeveltext", "OVERLAY", "GameFontNormal")
         local ExtractLink = LinkUtil.ExtractLink
         local linkType = ExtractLink(link) --linkType, linkOptions
         if linkType == "battlepet" then
+            button.bagginsPetLevelText = button.bagginsPetLevelText or button:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+            local petLeveltext = button.bagginsPetLevelText
             local _, _, petLevel, breedQuality = strsplit(":", link)
+            petLeveltext:ClearAllPoints()
             petLeveltext:SetPoint(p.ItemLevelAncor,button,p.ItemLevelAncor,0,0)
             if p.ItemLevelQualityColor then
                 local r, g, b = GetItemQualityColor(breedQuality)
@@ -3637,9 +3765,11 @@ function Baggins:UpdateItemButton(bagframe,button,bag,slot)
             petLeveltext:SetText(petLevel)
             button:SetFontString(petLeveltext)
             petLeveltext:Show()
-        elseif petLeveltext then
-            petLeveltext:Hide()
+        elseif button.bagginsPetLevelText then
+            button.bagginsPetLevelText:Hide()
         end
+    elseif button.bagginsPetLevelText then
+        button.bagginsPetLevelText:Hide()
     end
 
     if Scrap and link then --  and p.EnablePetLevel
@@ -3648,7 +3778,8 @@ function Baggins:UpdateItemButton(bagframe,button,bag,slot)
         --button:SetFontString(scraptext)
         --local item = Item:CreateFromBagAndSlot(bag, slot)
         local id = GetContainerItemID(bag, slot)
-        local icon = button:CreateTexture(nil, 'OVERLAY')
+        button.bagginsScrapIcon = button.bagginsScrapIcon or button:CreateTexture(nil, 'OVERLAY')
+        local icon = button.bagginsScrapIcon
         if Scrap:IsJunk(id, bag, slot) then
             icon:SetTexture('Interface/Buttons/UI-GroupLoot-Coin-Up')
             icon:SetPoint('TOPLEFT', 2, -2)
@@ -3656,6 +3787,8 @@ function Baggins:UpdateItemButton(bagframe,button,bag,slot)
         else
             icon:SetTexture('')
         end
+    elseif button.bagginsScrapIcon then
+        button.bagginsScrapIcon:SetTexture('')
     end
 
     --local normalTexture = getglobal(name.."Item"..j.."NormalTexture")
