@@ -20,7 +20,7 @@ local format =
 local band =
       bit.band
 
-local IsAddOnLoaded = C_AddOns and C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded or IsAddOnLoaded
+--local IsAddOnLoaded = C_AddOns and C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded or IsAddOnLoaded
 local BlizzSortBags = C_Container and C_Container.SortBags
 local CloseBankFrame = C_Bank and C_Bank.CloseBankFrame or CloseBankFrame
 local GetItemCount, GetItemInfo, GetInventoryItemLink, GetItemQualityColor, GetItemFamily, BankButtonIDToInvSlotID =
@@ -1149,11 +1149,6 @@ local function IsEmptyKeyringSlot(slot)
 end
 
 function Baggins:CategoryMatchAdded(category, slot, isbank)
-    -- not include keyring empty slots
-    if IsEmptyKeyringSlot(slot) then
-        return
-    end
-
     local p = self.db.profile
     for bagid, bag in pairs(p.bags) do
         local bagframe = self.bagframes[bagid]
@@ -2308,8 +2303,23 @@ function Baggins:ReallyLayoutSection(sectionframe, cols)
             itemframe.pendingReveal = nil
             itemframe:Hide()
         end
-        for _, _ in ipairs(sectionframe.layout) do
-            sectionframe.itemcount = sectionframe.itemcount + 1
+        for _, entry in ipairs(sectionframe.layout) do
+            local hasVisibleSlot = false
+
+            if type(entry) == "string" then
+                hasVisibleSlot = not IsEmptyKeyringSlot(entry)
+            elseif type(entry) == "table" then
+                for slot in pairs(entry.slots) do
+                    if not IsEmptyKeyringSlot(slot) then
+                        hasVisibleSlot = true
+                        break
+                    end
+                end
+            end
+
+            if hasVisibleSlot then
+                sectionframe.itemcount = sectionframe.itemcount + 1
+            end
         end
     else
         local itemnum = 1
@@ -2336,19 +2346,53 @@ function Baggins:ReallyLayoutSection(sectionframe, cols)
         end
         -- Reserve buttons for their existing slots before reassigning the rest.
         for _, v in ipairs(sectionframe.layout) do
-            if (type(v) == "string" and self:IsSlotMine(bagid, secid, v, true)) or (type(v) == "table" and self:IsSlotMine(bagid, secid, v.slots)) then
-                tinsert(visible, v)
-                if type(v) == "table" then
-                    local selectedSlot = next(v.slots)
+            local displayEntry
+            local isMine = false
+
+            if type(v) == "string" then
+                if not IsEmptyKeyringSlot(v) then
+                    displayEntry = v
+                    isMine = self:IsSlotMine(bagid, secid, v, true)
+                end
+
+            elseif type(v) == "table" then
+                local visibleSlots = {}
+                local visibleCount = 0
+
+                for slot in pairs(v.slots) do
+                    if not IsEmptyKeyringSlot(slot) then
+                        visibleSlots[slot] = true
+                        visibleCount = visibleCount + 1
+                    end
+                end
+
+                if visibleCount > 0 then
+                    displayEntry = {
+                        slots = visibleSlots,
+                        slotcount = visibleCount,
+                        itemid = v.itemid,
+                    }
+
+                    isMine = self:IsSlotMine(bagid, secid, visibleSlots)
+                end
+            end
+
+            if displayEntry and isMine then
+                tinsert(visible, displayEntry)
+
+                if type(displayEntry) == "table" then
+                    local selectedSlot = next(displayEntry.slots)
                     local itemframe = available[selectedSlot]
+
                     if not itemframe or reused[itemframe] then
-                        for itemSlot in pairs(v.slots) do
+                        for itemSlot in pairs(displayEntry.slots) do
                             if available[itemSlot] and not reused[available[itemSlot]] then
                                 itemframe = available[itemSlot]
                                 break
                             end
                         end
                     end
+
                     if itemframe and not reused[itemframe] then
                         reused[itemframe] = true
                         matches[#visible] = itemframe
@@ -3731,7 +3775,7 @@ function Baggins:UpdateItemButton(bagframe,button,bag,slot)
     button:SetID(slot)
     -- quest item glow introduced in 3.3 (with silly logic)
     local isQuestItem, questId, isActive, ContainerItemQuestInfo
-    if Baggins:IsRetailWow() or Baggins:IsWrathWow() then
+    if Baggins:IsRetailWow() or Baggins:IsWrathWow() or Baggins:IsForeverWow() then
         ContainerItemQuestInfo = GetContainerItemQuestInfo(bag, slot)
         isQuestItem = ContainerItemQuestInfo and ContainerItemQuestInfo.isQuestItem
         questId = ContainerItemQuestInfo and ContainerItemQuestInfo.questID
