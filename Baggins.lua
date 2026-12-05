@@ -3449,6 +3449,8 @@ function Baggins:UpdateMoneyFrame() --luacheck: ignore 212
     BagginsCopperText:SetText(copper)
     width = width + BagginsCopperIcon:GetWidth() + BagginsCopperText:GetWidth()
     if Baggins:IsForeverWow() then
+        -- Anchor copper to the leftmost visible currency so hidden ones leave no gap
+        local copperAnchor, copperOffset = BagginsMoneyFrame, 0
         local merchantFavorInfo = C_CurrencyInfo.GetCurrencyInfo(3402)
         if merchantFavorInfo and merchantFavorInfo.iconFileID and merchantFavorInfo.quantity > 0 then
             BagginsMerchantFavorIcon:SetTexture(merchantFavorInfo.iconFileID)
@@ -3460,8 +3462,10 @@ function Baggins:UpdateMoneyFrame() --luacheck: ignore 212
             BagginsMerchantFavorText:Show()
 
             width = width + 16 + BagginsMerchantFavorIcon:GetWidth() + BagginsMerchantFavorText:GetWidth()
+            copperAnchor, copperOffset = BagginsMerchantFavorText, -16
         else
             BagginsMerchantFavorIcon:Hide()
+            BagginsMerchantFavorText:Hide()
         end
 
         local honorInfo = C_CurrencyInfo.GetCurrencyInfo(1792)
@@ -3471,13 +3475,27 @@ function Baggins:UpdateMoneyFrame() --luacheck: ignore 212
             BagginsHonorText:SetWidth(0)
             BagginsHonorText:SetText(honorInfo.quantity)
 
+            BagginsHonorIcon:ClearAllPoints()
+            if copperAnchor == BagginsMoneyFrame then
+                BagginsHonorIcon:SetPoint("RIGHT", BagginsMoneyFrame, "RIGHT")
+            else
+                BagginsHonorIcon:SetPoint("RIGHT", BagginsMerchantFavorText, "LEFT", -16, 0)
+            end
             BagginsHonorIcon:Show()
             BagginsHonorText:Show()
 
             width = width + 16 + BagginsHonorIcon:GetWidth() + BagginsHonorText:GetWidth()
+            copperAnchor, copperOffset = BagginsHonorText, -16
         else
             BagginsHonorIcon:Hide()
             BagginsHonorText:Hide()
+        end
+
+        BagginsCopperIcon:ClearAllPoints()
+        if copperAnchor == BagginsMoneyFrame then
+            BagginsCopperIcon:SetPoint("RIGHT", BagginsMoneyFrame, "RIGHT")
+        else
+            BagginsCopperIcon:SetPoint("RIGHT", copperAnchor, "LEFT", copperOffset, 0)
         end
     end
     BagginsMoneyFrame:SetWidth(width)
