@@ -87,7 +87,7 @@ local function BuildBagTypes()
         end
 
         BagTypes[REAGENT_CONTAINER] = 5
-        BagTypes[KEYRING_CONTAINER] = 1
+        BagTypes[KEYRING_CONTAINER] = 3
         BagTypes[BANK_CONTAINER] = 2
 
         -- bankpack

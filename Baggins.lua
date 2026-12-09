@@ -957,7 +957,7 @@ function Baggins:IsCompressed(itemID)
         return true
     end
     --string id's here are empty slots
-    if type(itemID) == "string" and p.compressempty then
+    if type(itemID) == "string" then
         return true
     end
 
@@ -1149,8 +1149,8 @@ local function IsEmptyKeyringSlot(slot)
 end
 
 function Baggins:CategoryMatchAdded(category, slot, isbank)
-    -- not include keyring empty slots
-    if IsEmptyKeyringSlot(slot) then
+    -- not include keyring empty slots (Foreverwow shows a keyring free-slot tile)
+    if IsEmptyKeyringSlot(slot) and not self:IsForeverWow() then
         return
     end
 
@@ -2372,7 +2372,7 @@ function Baggins:ReallyLayoutSection(sectionframe, cols)
                 tinsert(items, itemframe)
                 itemframe:SetPoint("TOPLEFT",sectionframe,"TOPLEFT",((itemnum-1)%cols)*39,-(BaseTop+(floor((itemnum-1)/cols)*39)))
                 local bag, slot, itemid = GetSlotInfo(selectedSlot)
-                local countoverride = v.slotcount > 1 or ((p.compressall or p.compressempty) and not itemid)
+                local countoverride = v.slotcount > 1 or not itemid
                 local updateButton = reassigned or not changedItems or changedItems[v.itemid]
                     or (changedItems.empty and not itemid)
                     or itemframe:GetParent():GetID() ~= tonumber(bag)
@@ -3808,8 +3808,10 @@ function Baggins:UpdateItemButton(bagframe,button,bag,slot)
             if Baggins:IsRetailWow() or Baggins:IsForeverWow() then
                 --count = bagtype..LBU:CountSlots(LBU:IsBank(bag) and "BANK" or LBU:IsReagentBank(bag) and "REAGENTBANK" or "BAGS", itemFamily)
                 count = 0
-                if bag <=4 and bag >=0 then
-                    for Bag = 0, 4 do
+                if bagtype == "k" then
+                    count = GetContainerNumFreeSlots(bag)
+                elseif bagtype == "" and bag >= 0 and bag <= NUM_BAG_SLOTS then
+                    for Bag = 0, NUM_BAG_SLOTS do
                         count = count + GetContainerNumFreeSlots(Bag)
                     end
                 elseif bag == 5 then
