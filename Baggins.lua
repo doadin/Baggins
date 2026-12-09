@@ -3810,8 +3810,8 @@ function Baggins:UpdateItemButton(bagframe,button,bag,slot)
                 count = 0
                 if bagtype == "k" then
                     count = GetContainerNumFreeSlots(bag)
-                elseif bagtype == "" and bag >= 0 and bag <= NUM_BAG_SLOTS then
-                    for Bag = 0, NUM_BAG_SLOTS do
+                elseif bagtype == "" and bag >= 0 and bag <= 4 then
+                    for Bag = 0, 4 do
                         count = count + GetContainerNumFreeSlots(Bag)
                     end
                 elseif bag == 5 then
@@ -4413,6 +4413,18 @@ function Baggins:OnTextUpdate()
 end
 
 function Baggins:CountNormalSlots(which) --luacheck: ignore 212
+    if self:IsForeverWow() and which == "BAGS" then
+        -- LBU counts the reagent bag as a family 0 bag, so count the backpack bags directly
+        local empty, total = 0, 0
+        for bag = 0, 4 do
+            local free, bagType = GetContainerNumFreeSlots(bag)
+            if bagType == 0 then
+                empty = empty + (free or 0)
+                total = total + (C_Container and C_Container.GetContainerNumSlots or GetContainerNumSlots)(bag)
+            end
+        end
+        return empty, total
+    end
     return LBU:CountSlots(which, 0)
 end
 
