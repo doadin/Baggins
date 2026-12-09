@@ -21,6 +21,7 @@ local band =
       bit.band
 local BANK_CONTAINER = BANK_CONTAINER
 local NUM_BAG_SLOTS = NUM_TOTAL_EQUIPPED_BAG_SLOTS or NUM_BAG_SLOTS
+local REAGENT_CONTAINER = Baggins:IsForeverWow() and ((Enum and Enum.BagIndex and Enum.BagIndex.ReagentBag) or 5)
 
 local InventoryConstants = Constants and Constants.InventoryConstants
 local NUM_BANKBAGSLOTS = (InventoryConstants and (InventoryConstants.NumCharacterBankSlots or InventoryConstants.NumBankBagSlots)) or _G.NUM_BANKBAGSLOTS
@@ -30,13 +31,19 @@ local L = LibStub("AceLocale-3.0"):GetLocale("Baggins")
 local LBU = LibStub("LibBagUtils-1.0")
 
 local bankBags = { BANK_CONTAINER }
-for i=NUM_BAG_SLOTS+1, NUM_BAG_SLOTS+NUM_BANKBAGSLOTS do
-    tinsert(bankBags, i);
+local bankBagOffset = REAGENT_CONTAINER == NUM_BAG_SLOTS + 1 and REAGENT_CONTAINER or NUM_BAG_SLOTS
+for i=bankBagOffset+1, bankBagOffset+NUM_BANKBAGSLOTS do
+    if i ~= REAGENT_CONTAINER then
+        tinsert(bankBags, i);
+    end
 end
 
 local charBags = {}
 for i=0, NUM_BAG_SLOTS do
     tinsert(charBags, i);
+end
+if REAGENT_CONTAINER and REAGENT_CONTAINER > NUM_BAG_SLOTS then
+    tinsert(charBags, REAGENT_CONTAINER)
 end
 
 if Baggins:IsClassicWow() or Baggins:IsForeverWow() or Baggins:IsTBCWow() or Baggins:IsWrathWow() then
@@ -113,16 +120,21 @@ local specialtyTargetBags = {} -- [family] = bag*1000 + slot
 function Baggins:MoveToSpecialtyBags(bank,testonly)
 
     wipe(specialtyTargetBags)
+    local reagentTarget
 
     for _,bag in ipairs(bank and bankBags or charBags) do
         local free,bagFamily = LBU:GetContainerNumFreeSlots(bag)
-        if bag == 5 then
+        if bag == 5 and not REAGENT_CONTAINER then
             bagFamily = 2048
         end
-        if free>0 and bagFamily~=0 then
+        if free>0 and (bagFamily~=0 or bag == REAGENT_CONTAINER) then
             for slot=1, (GetContainerNumSlots(bag) or 0) do
                 if not GetContainerItemLink(bag, slot) then
-                    specialtyTargetBags[bagFamily] =	bag*1000 + slot
+                    if bag == REAGENT_CONTAINER then
+                        reagentTarget = bag*1000 + slot
+                    else
+                        specialtyTargetBags[bagFamily] =	bag*1000 + slot
+                    end
                     break	-- only interested in the first empty slot, we're only moving one item
                 end
             end
@@ -132,18 +144,31 @@ function Baggins:MoveToSpecialtyBags(bank,testonly)
     local lockedSlots
 
     -- Find stuff that can go in specialty bags
-    if next(specialtyTargetBags) then
+    if next(specialtyTargetBags) or reagentTarget then
         for _,bag in ipairs(bank and bankBags or charBags) do
             local bagFamily = LBU:GetContainerFamily(bag)
-            if bag == 5 then
+            if bag == 5 and not REAGENT_CONTAINER then
                 bagFamily = 2048
             end
-            if bagFamily==0 then	-- only examine stuff in normal bags
+            if bagFamily==0 and bag ~= REAGENT_CONTAINER then	-- only examine stuff in normal bags
                 for slot=1, (GetContainerNumSlots(bag) or 0) do
-                    local _, _, locked, _, _ = GetContainerItemInfo(bag, slot)
+                    local itemInfo, _, locked = GetContainerItemInfo(bag, slot)
+                    if type(itemInfo) == "table" then
+                        locked = itemInfo.isLocked
+                    end
                     local link = GetContainerItemLink(bag, slot)
                     lockedSlots = lockedSlots or locked
                     if link and (testonly or not locked) then
+                        if reagentTarget and select(9, GetItemInfo(link)) ~= "INVTYPE_BAG"
+                            and select(17, GetItemInfo(link)) then
+                            if testonly then return true end
+                            compressLoopProtect = compressLoopProtect - 1
+                            if compressLoopProtect < 0 then return end
+                            PickupContainerItem(bag,slot)
+                            PickupContainerItem(floor(reagentTarget/1000),reagentTarget%1000)
+                            self:ScheduleTimer("MoveToSpecialtyBags", 0.1, bank)
+                            return
+                        end
                         local itemFamily = GetItemFamily(link)
                         if itemFamily and itemFamily~=0 then	-- itemFamily can apparently be null? (before item is cached?)
                             if select(9, GetItemInfo(link)) == "INVTYPE_BAG" then --luacheck: ignore 542
