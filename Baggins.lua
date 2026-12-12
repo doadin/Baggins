@@ -3749,7 +3749,7 @@ function Baggins:UpdateItemButton(bagframe,button,bag,slot)
     button:SetID(slot)
     -- quest item glow introduced in 3.3 (with silly logic)
     local isQuestItem, questId, isActive, ContainerItemQuestInfo
-    if Baggins:IsRetailWow() or Baggins:IsWrathWow() then
+    if Baggins:IsRetailWow() or Baggins:IsWrathWow() or Baggins:IsForeverWow() then
         ContainerItemQuestInfo = GetContainerItemQuestInfo(bag, slot)
         isQuestItem = ContainerItemQuestInfo and ContainerItemQuestInfo.isQuestItem
         questId = ContainerItemQuestInfo and ContainerItemQuestInfo.questID
