@@ -516,8 +516,4 @@ globals = {
     "BackpackTokenFrame",
     "GetMouseFocus",
     "Constants",
-    "BagginsHonorIcon",
-    "BagginsHonorText",
-    "BagginsMerchantFavorIcon",
-    "BagginsMerchantFavorText",
 }

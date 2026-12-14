@@ -710,6 +710,22 @@ function Baggins:OnEnable()
     self:RegisterEvent("PLAYER_MONEY", "UpdateMoneyFrame")
     if self:IsForeverWow() then
         self:RegisterEvent("CURRENCY_DISPLAY_UPDATE", "UpdateMoneyFrame")
+
+        if not self.currencyBackpackHooked then
+            if C_CurrencyInfo.SetCurrencyBackpack then
+                hooksecurefunc(C_CurrencyInfo, "SetCurrencyBackpack", function()
+                    self:UpdateMoneyFrame()
+                end)
+            end
+
+            if C_CurrencyInfo.SetCurrencyBackpackByID then
+                hooksecurefunc(C_CurrencyInfo, "SetCurrencyBackpackByID", function()
+                    self:UpdateMoneyFrame()
+                end)
+            end
+
+            self.currencyBackpackHooked = true
+        end
     end
 
     self:RegisterEvent('AUCTION_HOUSE_SHOW', "AuctionHouse")
@@ -3332,6 +3348,41 @@ local function MoneyFrame_OnClick(button)
     end
 end
 
+local foreverCurrencies = {
+    {
+        id = 3402,
+        iconName = "BagginsMerchantFavorIcon",
+        textName = "BagginsMerchantFavorText",
+    },
+    {
+        id = 1792,
+        iconName = "BagginsHonorIcon",
+        textName = "BagginsHonorText",
+    },
+    {
+        id = 3469,
+        iconName = "BagginsFadedUndermineRealIcon",
+        textName = "BagginsFadedUndermineRealText",
+    },
+}
+
+local function GetBackpackCurrencyMap()
+    local tracked = {}
+
+    for i = 1, C_CurrencyInfo.GetCurrencyListSize() do
+        local info = C_CurrencyInfo.GetCurrencyListInfo(i)
+
+        if info and info.isShowInBackpack then
+            local currencyID = info.currencyID or info.currencyTypesID
+            if currencyID then
+                tracked[currencyID] = true
+            end
+        end
+    end
+
+    return tracked
+end
+
 function Baggins:CreateMoneyFrame() --luacheck: ignore 212
     local frame = CreateFrame("Button","BagginsMoneyFrame",UIParent)
     frame:SetPoint("CENTER")
@@ -3342,7 +3393,7 @@ function Baggins:CreateMoneyFrame() --luacheck: ignore 212
     local goldIcon = frame:CreateTexture("BagginsGoldIcon", "ARTWORK")
     goldIcon:SetWidth(16)
     goldIcon:SetHeight(16)
-    if Baggins:IsRetailWow() then
+    if Baggins:IsRetailWow() or Baggins:IsForeverWow() then
         goldIcon:SetAtlas("coin-gold")
     else
         goldIcon:SetTexture("Interface\\MoneyFrame\\UI-MoneyIcons")
@@ -3352,7 +3403,7 @@ function Baggins:CreateMoneyFrame() --luacheck: ignore 212
     local silverIcon = frame:CreateTexture("BagginsSilverIcon", "ARTWORK")
     silverIcon:SetWidth(16)
     silverIcon:SetHeight(16)
-    if Baggins:IsRetailWow() then
+    if Baggins:IsRetailWow() or Baggins:IsForeverWow() then
         silverIcon:SetAtlas("coin-silver")
     else
         silverIcon:SetTexture("Interface\\MoneyFrame\\UI-MoneyIcons")
@@ -3362,7 +3413,7 @@ function Baggins:CreateMoneyFrame() --luacheck: ignore 212
     local copperIcon = frame:CreateTexture("BagginsCopperIcon", "ARTWORK")
     copperIcon:SetWidth(16)
     copperIcon:SetHeight(16)
-    if Baggins:IsRetailWow() then
+    if Baggins:IsRetailWow() or Baggins:IsForeverWow() then
         copperIcon:SetAtlas("coin-copper")
     else
         copperIcon:SetTexture("Interface\\MoneyFrame\\UI-MoneyIcons")
@@ -3386,25 +3437,14 @@ function Baggins:CreateMoneyFrame() --luacheck: ignore 212
 
     -- Forever Honor currency
     if Baggins:IsForeverWow() then
-        local merchantFavorIcon = frame:CreateTexture("BagginsMerchantFavorIcon", "ARTWORK")
-        merchantFavorIcon:SetSize(16, 16)
+        for _, currency in ipairs(foreverCurrencies) do
+            currency.icon = frame:CreateTexture(currency.iconName, "ARTWORK")
+            currency.icon:SetSize(16, 16)
 
-        local merchantFavorText = frame:CreateFontString("BagginsMerchantFavorText", "OVERLAY")
-        merchantFavorText:SetJustifyH("RIGHT")
-        merchantFavorText:SetFontObject(GameFontNormal)
-
-        local honorIcon = frame:CreateTexture("BagginsHonorIcon", "ARTWORK")
-        honorIcon:SetSize(16, 16)
-
-        local honorText = frame:CreateFontString("BagginsHonorText", "OVERLAY")
-        honorText:SetJustifyH("RIGHT")
-        honorText:SetFontObject(GameFontNormal)
-
-        merchantFavorIcon:SetPoint("RIGHT", frame, "RIGHT")
-        merchantFavorText:SetPoint("RIGHT", merchantFavorIcon, "LEFT")
-        honorIcon:SetPoint("RIGHT", merchantFavorText, "LEFT", -16, 0)
-        honorText:SetPoint("RIGHT", honorIcon, "LEFT")
-        copperIcon:SetPoint("RIGHT", honorText, "LEFT", -16, 0)
+            currency.text = frame:CreateFontString(currency.textName, "OVERLAY")
+            currency.text:SetJustifyH("RIGHT")
+            currency.text:SetFontObject(GameFontNormal)
+        end
     else
         copperIcon:SetPoint("RIGHT", frame, "RIGHT")
     end
@@ -3450,52 +3490,51 @@ function Baggins:UpdateMoneyFrame() --luacheck: ignore 212
     width = width + BagginsCopperIcon:GetWidth() + BagginsCopperText:GetWidth()
     if Baggins:IsForeverWow() then
         -- Anchor copper to the leftmost visible currency so hidden ones leave no gap
-        local copperAnchor, copperOffset = BagginsMoneyFrame, 0
-        local merchantFavorInfo = C_CurrencyInfo.GetCurrencyInfo(3402)
-        if merchantFavorInfo and merchantFavorInfo.iconFileID and merchantFavorInfo.quantity > 0 then
-            BagginsMerchantFavorIcon:SetTexture(merchantFavorInfo.iconFileID)
+        local tracked = GetBackpackCurrencyMap()
+        local anchor = BagginsMoneyFrame
 
-            BagginsMerchantFavorText:SetWidth(0)
-            BagginsMerchantFavorText:SetText(merchantFavorInfo.quantity)
+        for _, currency in ipairs(foreverCurrencies) do
+            local info = C_CurrencyInfo.GetCurrencyInfo(currency.id)
 
-            BagginsMerchantFavorIcon:Show()
-            BagginsMerchantFavorText:Show()
+            local shown = info
+                and info.iconFileID
+                and info.quantity > 0
+                and tracked[currency.id]
 
-            width = width + 16 + BagginsMerchantFavorIcon:GetWidth() + BagginsMerchantFavorText:GetWidth()
-            copperAnchor, copperOffset = BagginsMerchantFavorText, -16
-        else
-            BagginsMerchantFavorIcon:Hide()
-            BagginsMerchantFavorText:Hide()
-        end
+            currency.icon:ClearAllPoints()
+            currency.text:ClearAllPoints()
 
-        local honorInfo = C_CurrencyInfo.GetCurrencyInfo(1792)
-        if honorInfo and honorInfo.iconFileID and honorInfo.quantity > 0 then
-            BagginsHonorIcon:SetTexture(honorInfo.iconFileID)
+            if shown then
+                currency.icon:SetTexture(info.iconFileID)
+                currency.text:SetWidth(0)
+                currency.text:SetText(info.quantity)
 
-            BagginsHonorText:SetWidth(0)
-            BagginsHonorText:SetText(honorInfo.quantity)
+                if anchor == BagginsMoneyFrame then
+                    currency.icon:SetPoint("RIGHT", anchor, "RIGHT")
+                else
+                    currency.icon:SetPoint("RIGHT", anchor, "LEFT", -16, 0)
+                    width = width + 16
+                end
 
-            BagginsHonorIcon:ClearAllPoints()
-            if copperAnchor == BagginsMoneyFrame then
-                BagginsHonorIcon:SetPoint("RIGHT", BagginsMoneyFrame, "RIGHT")
+                width = width + currency.icon:GetWidth() + currency.text:GetWidth()
+
+                currency.text:SetPoint("RIGHT", currency.icon, "LEFT")
+                anchor = currency.text
+
+                currency.icon:Show()
+                currency.text:Show()
             else
-                BagginsHonorIcon:SetPoint("RIGHT", BagginsMerchantFavorText, "LEFT", -16, 0)
+                currency.icon:Hide()
+                currency.text:Hide()
             end
-            BagginsHonorIcon:Show()
-            BagginsHonorText:Show()
-
-            width = width + 16 + BagginsHonorIcon:GetWidth() + BagginsHonorText:GetWidth()
-            copperAnchor, copperOffset = BagginsHonorText, -16
-        else
-            BagginsHonorIcon:Hide()
-            BagginsHonorText:Hide()
         end
 
         BagginsCopperIcon:ClearAllPoints()
-        if copperAnchor == BagginsMoneyFrame then
+        if anchor == BagginsMoneyFrame then
             BagginsCopperIcon:SetPoint("RIGHT", BagginsMoneyFrame, "RIGHT")
         else
-            BagginsCopperIcon:SetPoint("RIGHT", copperAnchor, "LEFT", copperOffset, 0)
+            BagginsCopperIcon:SetPoint("RIGHT", anchor, "LEFT", -16, 0)
+            width = 16 + width
         end
     end
     BagginsMoneyFrame:SetWidth(width)
