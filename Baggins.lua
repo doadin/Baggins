@@ -20,7 +20,7 @@ local format =
 local band =
       bit.band
 
---local IsAddOnLoaded = C_AddOns and C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded or IsAddOnLoaded
+local IsAddOnLoaded = C_AddOns and C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded or IsAddOnLoaded
 local BlizzSortBags = C_Container and C_Container.SortBags
 local CloseBankFrame = C_Bank and C_Bank.CloseBankFrame or CloseBankFrame
 local GetItemCount, GetItemInfo, GetInventoryItemLink, GetItemQualityColor, GetItemFamily, BankButtonIDToInvSlotID =
@@ -3788,7 +3788,7 @@ function Baggins:UpdateItemButton(bagframe,button,bag,slot)
     button:SetID(slot)
     -- quest item glow introduced in 3.3 (with silly logic)
     local isQuestItem, questId, isActive, ContainerItemQuestInfo
-    if Baggins:IsRetailWow() or Baggins:IsWrathWow() or Baggins:IsForeverWow() then
+    if Baggins:IsRetailWow() or Baggins:IsWrathWow() then
         ContainerItemQuestInfo = GetContainerItemQuestInfo(bag, slot)
         isQuestItem = ContainerItemQuestInfo and ContainerItemQuestInfo.isQuestItem
         questId = ContainerItemQuestInfo and ContainerItemQuestInfo.questID
