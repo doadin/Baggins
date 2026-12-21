@@ -24,7 +24,7 @@ local BlizzSortBags = C_Container and C_Container.SortBags
 local CloseBankFrame = C_Bank and C_Bank.CloseBankFrame or CloseBankFrame
 local GetItemCount, GetItemInfo, GetInventoryItemLink, GetItemQualityColor, GetItemFamily, BankButtonIDToInvSlotID =
       C_Item and C_Item.GetItemCount or GetItemCount, C_Item and C_Item.GetItemInfo or GetItemInfo, GetInventoryItemLink, C_Item and C_Item.GetItemQualityColor or GetItemQualityColor, C_Item and C_Item.GetItemFamily or GetItemFamily, BankButtonIDToInvSlotID
--- local GetNumBankSlots = GetNumBankSlots
+local GetNumBankSlots = GetNumBankSlots
 local GetContainerItemInfo, GetContainerItemLink, GetContainerNumFreeSlots, GetContainerItemCooldown =
     C_Container and C_Container.GetContainerItemInfo or GetContainerItemInfo, C_Container and C_Container.GetContainerItemLink or GetContainerItemLink, C_Container and C_Container.GetContainerNumFreeSlots or GetContainerNumFreeSlots, C_Container and C_Container.GetContainerItemCooldown or GetContainerItemCooldown
 local BANK_PANELS = BANK_PANELS
@@ -703,7 +703,11 @@ function Baggins:OnEnable()
     --    --self:RegisterEvent("REAGENTBANK_PURCHASED", "OnReagentBankChanged")
     --end
 
-    --self:RegisterEvent("PLAYERBANKBAGSLOTS_CHANGED", "OnBankSlotPurchased")
+    if self:IsForeverWow() then
+        self:RegisterEvent("BANK_TABS_CHANGED", "OnBankSlotPurchased")
+    elseif GetNumBankSlots then
+        self:RegisterEvent("PLAYERBANKBAGSLOTS_CHANGED", "OnBankSlotPurchased")
+    end
     self:RegisterEvent("BANKFRAME_CLOSED", "OnBankClosed")
     self:RegisterEvent("BANKFRAME_OPENED", "OnBankOpened")
     self:RegisterEvent("PLAYER_MONEY", "UpdateMoneyFrame")
@@ -1034,6 +1038,7 @@ function Baggins:OnBankClosed()
     -- don't remove the test, it prevents infinite recursion loop on CloseBankFrame()
     if self.bankIsOpen then
         self.bankIsOpen = nil
+        self:UpdateBankControlFrame()
         self:CloseAllBags()
     end
 end
@@ -1047,6 +1052,7 @@ function Baggins:OnBankOpened()
         Baggins:ForceFullBankUpdate(true)
     end
     self.bankIsOpen = true
+    self:UpdateBankControlFrame()
     self:OpenAllBags()
 end
 
@@ -1064,7 +1070,8 @@ function Baggins:OnReagentBankPurchased()
     self:UpdateBags()
 end
 
-function Baggins:OnBankSlotPurchased()
+function Baggins:OnBankSlotPurchased(_event, bankType)
+    if self:IsForeverWow() and bankType ~= Enum.BankType.Character then return end
     self:UpdateBankControlFrame()
     self:ForceFullBankUpdate()
     self:UpdateBags()
@@ -3552,7 +3559,11 @@ function Baggins:CreateBankControlFrame() --luacheck: ignore 212
     frame.slotbuy = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
     frame.slotbuy:SetScript("OnClick", function()
         PlaySound(SOUNDKIT.IG_MAINMENU_OPTION)
-        StaticPopup_Show("CONFIRM_BUY_BANK_SLOT");
+        if Baggins:IsForeverWow() then
+            StaticPopup_Show("CONFIRM_BUY_BANK_TAB", nil, nil, { bankType = Enum.BankType.Character })
+        else
+            StaticPopup_Show("CONFIRM_BUY_BANK_SLOT")
+        end
     end)
     frame.slotbuy:SetWidth(160)
     frame.slotbuy:SetHeight(18)
@@ -3601,10 +3612,17 @@ function Baggins:UpdateBankControlFrame() --luacheck: ignore 212
     local anchorpoint = "TOPLEFT"
     local anchoryoffset = 0
 
-    local full = 86
-    if full then
-        frame.slotbuy:Hide()
-    else
+    local canBuySlot = false
+    if self.bankIsOpen then
+        if self:IsForeverWow() then
+            local bankType = Enum.BankType.Character
+            canBuySlot = C_Bank.FetchNumPurchasedBankTabs(bankType) < C_Bank.FetchMaxNumBankTabs(bankType)
+        elseif GetNumBankSlots then
+            local _, full = GetNumBankSlots()
+            canBuySlot = not full
+        end
+    end
+    if canBuySlot then
         frame.slotbuy:SetPoint("TOPLEFT", anchorframe, anchorpoint, 0, anchoryoffset)
         frame.slotbuy:Show()
 
@@ -3612,6 +3630,8 @@ function Baggins:UpdateBankControlFrame() --luacheck: ignore 212
         anchorframe = frame.slotbuy
         anchorpoint = "BOTTOMLEFT"
         anchoryoffset = -2
+    else
+        frame.slotbuy:Hide()
     end
 
     if Baggins:IsRetailWow() then
@@ -3621,7 +3641,11 @@ function Baggins:UpdateBankControlFrame() --luacheck: ignore 212
         numbuttons = numbuttons + 1
     end
 
-    frame:SetHeight((18 + 2) * numbuttons)
+    local height = (18 + 2) * numbuttons
+    if frame:GetHeight() ~= height then
+        frame:SetHeight(height)
+        self:UpdateBagFrameSize(self.db.profile.bankcontrolbag)
+    end
 end
 
 function Baggins:SetBagTitle(bagid,title)

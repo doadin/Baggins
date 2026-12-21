@@ -21,6 +21,19 @@ local dbIcon = LibStub("LibDBIcon-1.0")
 local function noop()
 end
 
+local function ensureBankControlBag(profile)
+    if profile.bankcontrolbag < 0 then return end
+    local bag = profile.bags[profile.bankcontrolbag]
+    if bag and bag.isBank then return end
+
+    for i, candidate in ipairs(profile.bags) do
+        if candidate.isBank then
+            profile.bankcontrolbag = i
+            return
+        end
+    end
+end
+
 local templates
 
 if Baggins:IsRetailWow() then
@@ -1242,7 +1255,13 @@ function Baggins:RebuildOptions()
                     order = 64,
                     arg = true,
                     get = function() return p.bankcontrolbag < 0 and "None" or tostring(p.bankcontrolbag) end,
-                    set = function(info, value) p.bankcontrolbag = tonumber(value) or -1 self:Baggins_RefreshBags() end, --luacheck: ignore 212
+                    set = function(info, value) --luacheck: ignore 212
+                        local oldBag = p.bankcontrolbag
+                        p.bankcontrolbag = tonumber(value) or -1
+                        BagginsBankControlFrame:Hide()
+                        self:UpdateBagFrameSize(oldBag)
+                        self:UpdateBagFrameSize(p.bankcontrolbag)
+                    end,
                     values = "GetBankControlsBagChoices",
                 },
                 DisableBagRightClick = {
@@ -4043,6 +4062,7 @@ function Baggins:ApplyProfile(profile)
             p[k] = v
         end
     end
+    ensureBankControlBag(p)
     for k, v in pairs(self.defaultcategories) do
         if not p.categories[k] then
             p.categories[k] = {}
@@ -4074,6 +4094,7 @@ function Baggins:OnProfileEnable()
         deepCopy(p.bags, template.bags)
         refresh = true
     end
+    ensureBankControlBag(p)
 
     if refresh then
         self:ChangeProfile()
