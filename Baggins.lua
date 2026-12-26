@@ -1171,11 +1171,6 @@ local function IsEmptyKeyringSlot(slot)
 end
 
 function Baggins:CategoryMatchAdded(category, slot, isbank)
-    -- not include keyring empty slots (Foreverwow shows a keyring free-slot tile)
-    if IsEmptyKeyringSlot(slot) and not self:IsForeverWow() then
-        return
-    end
-
     local p = self.db.profile
     for bagid, bag in pairs(p.bags) do
         local bagframe = self.bagframes[bagid]
@@ -2358,26 +2353,63 @@ function Baggins:ReallyLayoutSection(sectionframe, cols)
         end
         -- Reserve buttons for their existing slots before reassigning the rest.
         for _, v in ipairs(sectionframe.layout) do
-            if (type(v) == "string" and self:IsSlotMine(bagid, secid, v, true)) or (type(v) == "table" and self:IsSlotMine(bagid, secid, v.slots)) then
-                tinsert(visible, v)
-                if type(v) == "table" then
-                    local selectedSlot = next(v.slots)
-                    local itemframe = available[selectedSlot]
-                    if not itemframe or reused[itemframe] then
-                        for itemSlot in pairs(v.slots) do
-                            if available[itemSlot] and not reused[available[itemSlot]] then
-                                itemframe = available[itemSlot]
-                                break
-                            end
-                        end
+        local entry = v
+
+        if self:IsForeverWow() then
+            if type(v) == "string" then
+                if IsEmptyKeyringSlot(v) then
+                    entry = nil
+                end
+            elseif type(v) == "table" then
+                local filteredSlots = {}
+                local slotcount = 0
+
+                for slot, value in pairs(v.slots) do
+                    if value and not IsEmptyKeyringSlot(slot) then
+                        filteredSlots[slot] = true
+                        slotcount = slotcount + 1
                     end
-                    if itemframe and not reused[itemframe] then
-                        reused[itemframe] = true
-                        matches[#visible] = itemframe
+                end
+
+                if slotcount == 0 then
+                    entry = nil
+                elseif slotcount < v.slotcount then
+                    entry = {}
+                    for key, value in pairs(v) do
+                        entry[key] = value
                     end
+                    entry.slots = filteredSlots
+                    entry.slotcount = slotcount
                 end
             end
         end
+
+        if entry and (
+            (type(entry) == "string" and self:IsSlotMine(bagid, secid, entry, true))
+            or (type(entry) == "table" and self:IsSlotMine(bagid, secid, entry.slots))
+        ) then
+            tinsert(visible, entry)
+
+            if type(entry) == "table" then
+                local selectedSlot = next(entry.slots)
+                local itemframe = available[selectedSlot]
+
+                if not itemframe or reused[itemframe] then
+                    for itemSlot in pairs(entry.slots) do
+                        if available[itemSlot] and not reused[available[itemSlot]] then
+                            itemframe = available[itemSlot]
+                            break
+                        end
+                    end
+                end
+
+                if itemframe and not reused[itemframe] then
+                    reused[itemframe] = true
+                    matches[#visible] = itemframe
+                end
+            end
+        end
+    end
         for _, button in ipairs(oldItems) do
             if not reused[button] then
                 tinsert(unusedItems, button)
