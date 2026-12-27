@@ -168,7 +168,7 @@ local BagIndex = Enum and Enum.BagIndex or {}
 -- local BANK_CONTAINER = Baggins:IsForeverWow() and (BagIndex.Characterbanktab or -2) or (_G.BANK_CONTAINER or -1)
 
 local KEYRING_CONTAINER =
-    BagIndex.Keyring or _G.KEYRING_CONTAINER
+    BagIndex.Keyring or _G.KEYRING_CONTAINER or -1
 
 -- local REAGENT_CONTAINER = BagIndex.ReagentBag or _G.REAGENTBANK_CONTAINER
 -- local ACCOUNT_BANK_CONTAINER =Baggins:IsForeverWow() and BagIndex.Accountbanktab or nil
@@ -1277,6 +1277,11 @@ end
 
 function Baggins:SlotMoved(category, slot, isbank)
     local p = self.db.profile
+    if IsEmptyKeyringSlot(slot) and not p.showemptykeyringslots then
+        self:CategoryMatchRemoved(category, slot, isbank)
+        return
+    end
+
     for bagid, bag in pairs(p.bags) do
         local bagframe = self.bagframes[bagid]
         if bagframe then
@@ -1417,44 +1422,46 @@ function Baggins:RebuildSectionLayouts()
                         end
                         layout[k] = nil
                     end
-                    for slot, _ in pairs(secframe.slots) do
-                        local _, _, itemid, bagtype = GetSlotInfo(slot)
-                        if not itemid then
-                            itemid = (bagtype or "")
-                        end
-                        local found
-                        --check for an existing stack to add the slot to
-                        for k, entry in ipairs(layout) do
-                            if entry then
-                                if entry.itemid == itemid then
-                                    if self:IsCompressed(itemid) then
-                                        if not entry.slots[slot] then
-                                            entry.slots[slot] = true
-                                            entry.slotcount = entry.slotcount + 1
+                    for slot, included in pairs(secframe.slots) do
+                        if included then
+                            local _, _, itemid, bagtype = GetSlotInfo(slot)
+                            if not itemid then
+                                itemid = (bagtype or "")
+                            end
+                            local found
+                            --check for an existing stack to add the slot to
+                            for k, entry in ipairs(layout) do
+                                if entry then
+                                    if entry.itemid == itemid then
+                                        if self:IsCompressed(itemid) then
+                                            if not entry.slots[slot] then
+                                                entry.slots[slot] = true
+                                                entry.slotcount = entry.slotcount + 1
+                                            end
+                                            found = true
                                         end
-                                        found = true
-                                    end
-                                else
-                                    if entry.slots[slot] then
-                                        entry.slots[slot] = nil
-                                        entry.slotcount = entry.slotcount - 1
-                                        if entry.slotcount == 0 then
-                                            del(entry.slots)
-                                            del(entry)
-                                            layout[k] = slot
+                                    else
+                                        if entry.slots[slot] then
+                                            entry.slots[slot] = nil
+                                            entry.slotcount = entry.slotcount - 1
+                                            if entry.slotcount == 0 then
+                                                del(entry.slots)
+                                                del(entry)
+                                                layout[k] = slot
+                                            end
                                         end
                                     end
                                 end
                             end
-                        end
-                        if not found then
-                            local newentry = new()
-                            newentry.slots = new()
-                            newentry.slots[slot] = true
-                            newentry.slotcount = 1
-                            newentry.itemid = itemid
-                            tinsert(layout, newentry)
-                            secframe.needssorting = true
+                            if not found then
+                                local newentry = new()
+                                newentry.slots = new()
+                                newentry.slots[slot] = true
+                                newentry.slotcount = 1
+                                newentry.itemid = itemid
+                                tinsert(layout, newentry)
+                                secframe.needssorting = true
+                            end
                         end
                     end
                     secframe.needssorting = true
