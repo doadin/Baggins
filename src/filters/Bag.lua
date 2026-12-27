@@ -23,7 +23,8 @@ if AddOn:IsForeverWow() then
     BANK_CONTAINER = Enum.BagIndex.CharacterBankTab_1
 end
 
-local KEYRING_CONTAINER = KEYRING_CONTAINER
+local KEYRING_CONTAINER = (Enum and Enum.BagIndex and Enum.BagIndex.Keyring)
+    or _G.KEYRING_CONTAINER or -1
 local REAGENTBANK_CONTAINER = REAGENTBANK_CONTAINER or -3
 local REAGENT_CONTAINER = (AddOn:IsRetailWow() or AddOn:IsForeverWow()) and Enum.BagIndex.ReagentBag or math.huge
 
@@ -64,7 +65,8 @@ local function BuildBagNames()
     end
 
     -- Classic specific bag
-    if AddOn:IsClassicWow() or AddOn:IsTBCWow() or AddOn:IsWrathWow() then
+    if AddOn:IsClassicWow() or AddOn:IsTBCWow() or AddOn:IsWrathWow()
+        or AddOn:IsForeverWow() then
         BagNames[KEYRING_CONTAINER] = L["KeyRing"]
     end
 
