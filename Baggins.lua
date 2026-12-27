@@ -1171,12 +1171,11 @@ local function IsEmptyKeyringSlot(slot)
 end
 
 function Baggins:CategoryMatchAdded(category, slot, isbank)
-    -- not include keyring empty slots (Foreverwow shows a keyring free-slot tile)
-    if IsEmptyKeyringSlot(slot) and not self:IsForeverWow() then
+    local p = self.db.profile
+    if IsEmptyKeyringSlot(slot) and not p.showemptykeyringslots then
         return
     end
 
-    local p = self.db.profile
     for bagid, bag in pairs(p.bags) do
         local bagframe = self.bagframes[bagid]
         if bagframe then

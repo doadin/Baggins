@@ -681,6 +681,7 @@ local dbDefaults = {
         showempty = true,
         showused = false,
         showtotal = true,
+        showemptykeyringslots = false,
         combinecounts = false,
         highlightnew = true,
         hideduplicates = 'disabled',
@@ -1025,6 +1026,18 @@ function Baggins:RebuildOptions()
                     order = 200,
                     get = function() return p.hidedefaultbank end,
                     set = function(info, value) p.hidedefaultbank = value end, --luacheck: ignore 212
+                },
+                ShowEmptyKeyringSlots = {
+                    name = L["Show Empty Keyring Slots"],
+                    type = "toggle",
+                    desc = L["Show empty keyring slots in their matching sections."],
+                    order = 250,
+                    get = function() return p.showemptykeyringslots end,
+                    set = function(info, value) --luacheck: ignore 212
+                        p.showemptykeyringslots = value
+                        self:ForceFullRefresh()
+                    end,
+                    hidden = Baggins:IsRetailWow() or Baggins:IsCataWow() or Baggins:IsMistWow(),
                 },
                 NewItemDuration = {
                     name = L["New Item Duration"],
